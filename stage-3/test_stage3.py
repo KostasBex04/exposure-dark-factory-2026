@@ -489,6 +489,7 @@ class Stage3(unittest.TestCase):
             ("api", "1", [dependency("lib", high="1.1.0")]),
             ("api", "2", [dependency("lib", low="1.1"), dependency("missing")]),
             ("api", "2.1", [dependency("lib", low="1.1")]),
+            ("api", "2.2", [dependency("lib", high="1.1")]),
             ("worker", "1", [dependency("lib", high="1.1")]),
             ("worker", "2", [dependency("lib", low="1.1", high="2")]),
             ("other", "1", [dependency("not-installed")]),
@@ -500,8 +501,10 @@ class Stage3(unittest.TestCase):
             "advisory_id": "unpatched", "day": 0, "ecosystem": "heron", "package": "lib",
             "ranges": [{"introduced": None, "fixed": "1.1.0"}], "severity": 95, "likelihood": 0,
         }, "feed")
-        for deployment in ("A", "a"):
-            packages = [{"package": name, "ecosystem": "heron", "version": "1.0.0"}
+        self.mutate("/deployments/b/changes", {"day": 0, "windows": [0]}, "ops")
+        for deployment, spelling in (("A", "1.0.0"), ("a", "0!1"), ("b", "1")):
+            packages = [{"package": name, "ecosystem": "heron",
+                         "version": "2.2" if deployment == "b" and name == "api" else spelling}
                         for name in ("lib", "api", "worker", "other")]
             self.assertEqual(self.mutate(f"/deployments/{deployment}/scans",
                                          {"day": 0, "packages": packages}, "scanner")[0], 200)
@@ -511,7 +514,7 @@ class Stage3(unittest.TestCase):
         self.assertEqual({(item["deployment_id"], item["package"], item["version"]) for item in three["upgrades"]},
                          {(deployment, package, version) for deployment in ("A", "a")
                           for package, version in (("lib", "1.1"), ("api", "2.1"), ("worker", "2"))})
-        self.assertEqual(len(self.exposures()), 2)
+        self.assertEqual(len(self.exposures()), 3)
         snapshot = self.request("GET", "/_test/export")[1]
         self.assertEqual(self.request("POST", "/_test/import", snapshot), (204, None))
 
@@ -658,7 +661,7 @@ class Planner(unittest.TestCase):
             budget = rng.randrange(4)
             shared = {(package, target) for package in packages for target in versions[1:] if rng.randrange(4) == 0}
             used = {slot_key("a", package, target) for package, target in shared}
-            proposal = search.solve({}, (packages[seed], versions[1:]), used, budget)
+            proposal = search.solve("A", {}, (packages[seed], versions[1:]), used, budget)
 
             def admissible(candidate):
                 if candidate[seed] == 0:

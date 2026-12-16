@@ -205,19 +205,18 @@ class DependencySearch:
 
     def __init__(self, state, deployment, ecosystem):
         self.installed = InstalledRequirements(state, deployment, ecosystem)
-        self.deployment_id = deployment.deployment_id
         self.targets = {
             package: tuple(version for version in sorted(state.releases[package])
                            if version > current and version not in state.yanked.get(package, ()))
             for package, current in self.installed.installed.items()
         }
 
-    def solve(self, selected, needed, used_slots, budget):
+    def solve(self, deployment_id, selected, needed, used_slots, budget):
         pending = dict(selected)
         additional = set()
 
         def slot(package, target):
-            return slot_key(self.deployment_id, package, target)
+            return slot_key(deployment_id, package, target)
 
         def room(package, target):
             return slot(package, target) in used_slots or len(additional) < budget
@@ -311,6 +310,9 @@ def plan_choices(state, day, slots, upgrades, stop_after_first=False):
     ranks = sorted(weights, key=lambda pair: (-weights[pair], pair))
 
     searches = {}
+    cohorts = {}
+    solutions = {}
+    failed_budget = {}
     found = []
     again = True
     while again:
@@ -322,14 +324,34 @@ def plan_choices(state, day, slots, upgrades, stop_after_first=False):
                 continue
             search_key = deployment_id, package[0]
             if search_key not in searches:
-                searches[search_key] = DependencySearch(state, state.deployments[deployment_id], package[0])
+                ecosystem = package[0]
+                deployment = state.deployments[deployment_id]
+                inventory = tuple(sorted(
+                    (name, version_key(ecosystem, version)) for name, version in deployment.packages.items()
+                    if name[0] == ecosystem
+                ))
+                cohort = ecosystem, inventory
+                if cohort not in cohorts:
+                    cohorts[cohort] = DependencySearch(state, deployment, ecosystem)
+                searches[search_key] = cohorts[cohort]
             search = searches[search_key]
-            coverage = state.coverage(package)
-            current = search.installed.installed[package]
-            targets = (target for target in search.targets[package] if coverage.closes(current, target))
             fixed = {name: target for name, target in selected.items() if name[0] == package[0]}
-            proposal = search.solve(fixed, (package, targets), used_slots, budget)
+            query = search, package, frozenset(fixed.items())
+            proposal = solutions.get(query)
+            if proposal is None or sum(slot_key(deployment_id, name, target) not in used_slots
+                                       for name, target in proposal.items()) > budget:
+                # Slots are only added, so the set of prepaid shared targets
+                # cannot change while the remaining budget stays the same.
+                if failed_budget.get(query) == budget:
+                    continue
+                coverage = state.coverage(package)
+                current = search.installed.installed[package]
+                targets = (target for target in search.targets[package] if coverage.closes(current, target))
+                proposal = search.solve(deployment_id, fixed, (package, targets), used_slots, budget)
+                if proposal is not None:
+                    solutions[query] = proposal
             if proposal is None:
+                failed_budget[query] = budget
                 continue
             for target_package, target in sorted(proposal.items()):
                 found.append(upgrade(deployment_id, target_package, state.releases[target_package][target]))
