@@ -2,7 +2,6 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qsl
 
-from ecosystems import NAMES
 from validation import ID, integer, matches, require
 
 
@@ -16,11 +15,9 @@ class Route:
 
 STATIC = {
     ("POST", "/releases"): Route("release", ("feed",)),
-    ("POST", "/yanks"): Route("yank", ("feed",)),
     ("POST", "/advisories"): Route("advisory", ("feed",)),
     ("POST", "/tokens"): Route("token", ("ops",)),
     ("POST", "/plans"): Route("plan", ("ops",)),
-    ("POST", "/freezes"): Route("freeze", ("ops", "team")),
     ("GET", "/exposures"): Route("exposures", ("ops", "team")),
     ("GET", "/summary"): Route("summary", ("ops",)),
 }
@@ -62,9 +59,7 @@ def exposure_query(query):
 
 def exposure_page(pairs):
     query = dict(pairs)
-    require(len(pairs) == len(query) and query.keys() <= {"deployment_id", "limit", "after", "ecosystem"})
-    ecosystem = query.get("ecosystem")
-    require(ecosystem is None or ecosystem in NAMES)
+    require(len(pairs) == len(query) and query.keys() <= {"deployment_id", "limit", "after"})
     after = ("", "")
     if "after" in query:
         after = tuple(query["after"].split("/"))
@@ -74,4 +69,4 @@ def exposure_page(pairs):
         require(re.fullmatch(r"[0-9]+", query["limit"]) is not None)
         limit = int(query["limit"])
         integer(limit, 1, 500)
-    return after, limit, ecosystem
+    return after, limit

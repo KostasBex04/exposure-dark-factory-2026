@@ -9,9 +9,8 @@ from routes import resource_exists, route_for
 import validation as v
 
 
-FORMAT = "exposure-stage2-journal-v1"
-STAGE1_FORMAT = "exposure-journal-v2"
-STAGE1_OPERATIONS = {"release", "advisory", "exploit", "scan", "change", "token", "plan"}
+FORMAT = "exposure-journal-v2"
+ENVELOPE_PREFIX = f'{{"format":"{FORMAT}","state":'.encode("ascii")
 
 
 class Journal:
@@ -56,39 +55,20 @@ def remember(cache, entry):
     return response_bytes
 
 
-def stage1_response(response):
-    """Project the historical response shape for replay verification."""
-    for kind in ("release", "advisory"):
-        if kind in response:
-            return {kind: {k: value for k, value in response[kind].items() if k != "ecosystem"}}
-    for kind, array in (("deployment", "packages"), ("plan", "upgrades")):
-        if kind in response:
-            return {kind: {**response[kind], array: [
-                {k: value for k, value in record.items() if k != "ecosystem"} for record in response[kind][array]
-            ]}}
-    return response
-
-
 def project(state, cache, entry, verify):
     if verify:
-        v.require(type(entry) is list and (len(entry) == 6 or len(entry) == 7 and entry[6] == STAGE1_FORMAT))
-    legacy = len(entry) == 7
-    caller, key, path, body, status, response = entry[:6]
+        v.require(type(entry) is list and len(entry) == 6)
+    caller, key, path, body, status, response = entry
     if verify:
-        v.require(type(path) is str and type(caller) is list and len(caller) == 2
-                  and all(type(value) is str for value in caller))
+        v.require(type(path) is str and type(caller) is list)
     route = route_for("POST", path)
     if verify:
-        v.require(route is not None and caller[0] in route.roles)
+        v.require(route is not None and caller == [route.roles[0], ""])
         v.require(tuple(caller) in state.tokens)
         v.require(resource_exists(state, route, caller))
         v.key(key)
         v.require((tuple(caller), key) not in cache)
         v.mutation(route.operation, body)
-        if legacy:
-            v.require(route.operation in STAGE1_OPERATIONS and "ecosystem" not in body)
-            if route.operation == "scan":
-                v.require(all("ecosystem" not in item for item in body["packages"]))
 
         upgrades = None
         if route.operation == "plan" and status == 201:
@@ -96,18 +76,12 @@ def project(state, cache, entry, verify):
             v.fields(response["plan"], ("day", "slots", "upgrades"))
             upgrades = response["plan"]["upgrades"]
             v.require(type(upgrades) is list)
-            if legacy:
-                for upgrade in upgrades:
-                    v.fields(upgrade, ("deployment_id", "package", "version"))
-                upgrades = [{**upgrade, "ecosystem": "plain"} for upgrade in upgrades]
-        expected_status, expected_body = state.evaluate(route.operation, route.resource, body, upgrades, caller)
-        if legacy:
-            expected_body = stage1_response(expected_body)
+        expected_status, expected_body = state.evaluate(route.operation, route.resource, body, upgrades)
         v.require(type(status) is int and status == expected_status)
         v.require(v.encode(response) == v.encode(expected_body))
     if status in (200, 201):
         state.apply(route.operation, route.resource, body)
-    remember(cache, entry[:6])
+    remember(cache, entry)
 
 
 def restore(journal):
@@ -118,12 +92,8 @@ def restore(journal):
     return state, cache
 
 
-def envelope_prefix(format_name):
-    return f'{{"format":"{format_name}","state":'.encode("ascii")
-
-
-def snapshot_tag(key, payload, format_name):
-    mac = hmac.new(key, envelope_prefix(format_name), "sha256")
+def snapshot_tag(key, payload):
+    mac = hmac.new(key, ENVELOPE_PREFIX, "sha256")
     mac.update(payload)
     mac.update(b"}")
     return mac.hexdigest()
@@ -131,14 +101,13 @@ def snapshot_tag(key, payload, format_name):
 
 def export(baseline, entries, key):
     payload = b'{"events":[' + b",".join(entries) + b'],"reset":' + baseline + b"}"
-    tag = snapshot_tag(key, payload, FORMAT).encode("ascii")
-    return envelope_prefix(FORMAT) + payload + b',"tag":"' + tag + b'"}'
+    tag = snapshot_tag(key, payload).encode("ascii")
+    return ENVELOPE_PREFIX + payload + b',"tag":"' + tag + b'"}'
 
 
 def import_snapshot(document, key):
     v.fields(document, ("format", "state", "tag"))
-    format_name = document["format"]
-    v.require(format_name in (FORMAT, STAGE1_FORMAT))
+    v.require(document["format"] == FORMAT)
     tag = document["tag"]
     v.require(type(tag) is str and re.fullmatch(r"[0-9a-f]{64}", tag) is not None)
     payload = document["state"]
@@ -148,7 +117,7 @@ def import_snapshot(document, key):
         canonical = v.encode(payload)
     except RecursionError as exc:
         raise v.Invalid from exc
-    v.require(hmac.compare_digest(tag, snapshot_tag(key, canonical, format_name)))
+    v.require(hmac.compare_digest(tag, snapshot_tag(key, canonical)))
     del canonical
 
     baseline = payload["reset"]
@@ -158,9 +127,6 @@ def import_snapshot(document, key):
     cache = {}
     entries = []
     for entry in payload["events"]:
-        if format_name == STAGE1_FORMAT:
-            v.require(type(entry) is list and len(entry) == 6)
-            entry = [*entry, STAGE1_FORMAT]
         project(state, cache, entry, verify=True)
         entries.append(v.encode(entry))
     return state, cache, v.encode(baseline), entries

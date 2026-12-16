@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 
 
-ROOT = Path(os.environ.get("EXPOSURE_APP_ROOT", Path(__file__).parent))
+TEST_DIRECTORY = Path(__file__).resolve().parent
+ROOT = Path(os.environ.get("EXPOSURE_APP_ROOT", TEST_DIRECTORY / "service"))
 FIXTURE = {
     "teams": [{"team_id": "alpha", "token": "team-a"}, {"team_id": "beta", "token": "team-b"}],
     "deployments": [
@@ -405,7 +406,7 @@ class Stage2(unittest.TestCase):
         self.assertEqual(self.mutate("/freezes", instructions, "team-a", "freeze"), frozen)
 
     def test_accepted_stage1_export_replays_original_bytes(self):
-        previous_root = Path(os.environ.get("EXPOSURE_STAGE1_ROOT", ROOT.parent / "stage-1"))
+        previous_root = Path(os.environ.get("EXPOSURE_STAGE1_ROOT", TEST_DIRECTORY.parent / "stage-1"))
         if not (previous_root / "server.py").is_file():
             self.skipTest("Stage 1 source is needed for the migration fixture")
         with tempfile.TemporaryDirectory() as directory:

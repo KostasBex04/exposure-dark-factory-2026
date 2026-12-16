@@ -2,14 +2,14 @@ import json
 import re
 import sys
 
-from ecosystems import NAMES, package_key, version_key
-
 
 # The contract puts no upper bound on a day and requires exact arithmetic.
 sys.set_int_max_str_digits(0)
 
 ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+PART = r"(?:0|[1-9][0-9]{0,8})"
+VERSION = re.compile(rf"{PART}\.{PART}\.{PART}")
 
 ERRORS = {
     "validation_failed": (422, "The request does not match the endpoint's schema."),
@@ -20,7 +20,6 @@ ERRORS = {
     "idempotency_key_reuse": (409, "The key was used with a different request."),
     "token_taken": (409, "This token has already been used."),
     "already_released": (409, "This version of the package is already released."),
-    "already_yanked": (409, "This version of the package is already yanked."),
     "already_exists": (409, "The advisory ID is already in use."),
     "already_exploited": (409, "The advisory is already flagged as exploited."),
     "unknown_release": (409, "The reported package version has not been released."),
@@ -95,12 +94,14 @@ def key(value):
     require(type(value) is str and 1 <= len(value) <= 200)
 
 
-def version(ecosystem, value):
-    require(type(value) is str)
-    try:
-        return version_key(ecosystem, value)
-    except ValueError as exc:
-        raise Invalid from exc
+def version(value):
+    require(matches(value, VERSION))
+    return version_number(value)
+
+
+def version_number(value):
+    major, minor, patch = (int(part) for part in value.split("."))
+    return (major * 1_000_000_000 + minor) * 1_000_000_000 + patch
 
 
 def windows(value):
@@ -141,28 +142,22 @@ def reset(body):
         deployments.add(deployment_id)
 
 
-def package(body):
-    ecosystem = body.get("ecosystem", "plain")
-    require(ecosystem in NAMES)
-    require(matches(body["package"], PACKAGE))
-    return ecosystem
-
-
 def released_version(body):
-    version(package(body), body["version"])
+    require(matches(body["package"], PACKAGE))
+    version(body["version"])
 
 
 def advisory(body):
     identifier(body["advisory_id"])
-    ecosystem = package(body)
+    require(matches(body["package"], PACKAGE))
     integer(body["severity"], 0, 100)
     integer(body["likelihood"], 0, 1000)
     ranges = body["ranges"]
     require(type(ranges) is list and 1 <= len(ranges) <= 10)
     for interval in ranges:
         fields(interval, ("introduced", "fixed"))
-        lower = None if interval["introduced"] is None else version(ecosystem, interval["introduced"])
-        upper = None if interval["fixed"] is None else version(ecosystem, interval["fixed"])
+        lower = None if interval["introduced"] is None else version(interval["introduced"])
+        upper = None if interval["fixed"] is None else version(interval["fixed"])
         require(lower is None or upper is None or lower < upper)
 
 
@@ -170,11 +165,10 @@ def scan(body):
     require(type(body["packages"]) is list)
     packages = set()
     for item in body["packages"]:
-        fields(item, ("package", "version"), ("ecosystem",))
+        fields(item, ("package", "version"))
         released_version(item)
-        key = package_key(item)
-        require(key not in packages)
-        packages.add(key)
+        require(item["package"] not in packages)
+        packages.add(item["package"])
 
 
 def change(body):
@@ -198,22 +192,14 @@ def plan(body):
     integer(body["slots"], 0, 1000)
 
 
-def freeze(body):
-    identifier(body["deployment_id"])
-    integer(body["from"], body["day"])
-    integer(body["until"], body["from"])
-
-
 MUTATIONS = {
-    "release": (("package", "version"), ("ecosystem",), released_version),
-    "yank": (("package", "version"), ("ecosystem",), released_version),
-    "advisory": (("advisory_id", "package", "ranges", "severity", "likelihood"), ("ecosystem",), advisory),
+    "release": (("package", "version"), (), released_version),
+    "advisory": (("advisory_id", "package", "ranges", "severity", "likelihood"), (), advisory),
     "exploit": ((), (), None),
     "scan": (("packages",), (), scan),
     "change": ((), ("criticality", "windows"), change),
     "token": (("token",), ("team_id", "role"), token_change),
     "plan": (("slots",), (), plan),
-    "freeze": (("deployment_id", "from", "until"), (), freeze),
 }
 
 

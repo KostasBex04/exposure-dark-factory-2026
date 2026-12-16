@@ -19,14 +19,11 @@ class API:
         self.snapshot_key = snapshot_key
         self.journal = storage.Journal(directory)
         self.state, self.cache = storage.restore(self.journal)
-        self.dashboard = Path(__file__).with_name("dashboard.html").read_bytes()
 
     def dispatch(self, method, path, query, headers, raw):
         try:
             if method == "GET" and path == "/health":
                 return 200, {"status": "ok"}
-            if method == "GET" and path == "/dashboard":
-                return 200, self.dashboard
             if method == "GET" and path == "/_test/export":
                 with self.lock:
                     baseline = self.journal.baseline()
@@ -87,8 +84,8 @@ class API:
                 only = dict(pairs).get("deployment_id")
                 if only is not None and not self.state.visible(only, caller):
                     return v.error("not_found")
-                after, limit, ecosystem = exposure_page(pairs)
-                return 200, self.state.exposures(caller, only, after, limit, ecosystem)
+                after, limit = exposure_page(pairs)
+                return 200, self.state.exposures(caller, only, after, limit)
         raise AssertionError(route.operation)
 
     def mutate(self, route, caller, path, headers, raw):
@@ -107,7 +104,7 @@ class API:
                 return v.error("idempotency_key_reuse")
             return status, response_bytes
 
-        status, response = self.state.evaluate(route.operation, route.resource, body, caller=caller)
+        status, response = self.state.evaluate(route.operation, route.resource, body)
         entry = (caller, key, path, body, status, response)
         self.journal.append(entry)
         if status in (200, 201):
@@ -184,9 +181,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_api(self):
         try:
             raw = self.read_body()
-            raw_path, _, query = self.path.partition("?")
-            path = unquote(raw_path)
-            status, body = self.server.api.dispatch(self.command, path, query, self.headers, raw)
+            path, _, query = self.path.partition("?")
+            status, body = self.server.api.dispatch(self.command, unquote(path), query, self.headers, raw)
             payload = body if isinstance(body, bytes) else (b"" if body is None else v.encode(body))
         except (ConnectionError, TimeoutError):
             self.close_connection = True
@@ -198,8 +194,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.send_response(status)
             if status != 204:
-                is_dashboard = status == 200 and self.command == "GET" and path == "/dashboard"
-                self.send_header("Content-Type", "text/html; charset=utf-8" if is_dashboard else "application/json")
+                self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
             if self.close_connection:
                 self.send_header("Connection", "close")
