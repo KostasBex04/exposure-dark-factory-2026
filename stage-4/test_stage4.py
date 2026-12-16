@@ -133,10 +133,13 @@ class Stage4(unittest.TestCase):
         self.advisory(day=5)
         self.scan(4, "1.0.0")  # Accepted late, before the next advance.
         self.assertEqual(self.rows()[0]["opened_day"], 5)
+        self.post("/advisories/adv/amendments", {"day": 5, "severity": 95, "ranges": self.bounds("3.0.0")},
+                  "feed", 200)
         self.post("/plans", {"day": 6, "slots": 0}, "ops", 201)
         self.scan(4, None)
         self.assertEqual(self.rows("?as_of=5"), [])
-        self.assertEqual(self.rows("?as_of=5&known=5")[0]["opened_day"], 5)
+        remembered = self.rows("?as_of=5&known=5")[0]
+        self.assertEqual((remembered["opened_day"], remembered["fix_by"]), (5, 12))
         self.assertEqual(self.get("/summary?as_of=5&known=5")["open_exposures"], 1)
 
     def test_acceptance_overlap_expiry_and_rule4_for_plain_and_grouped(self):

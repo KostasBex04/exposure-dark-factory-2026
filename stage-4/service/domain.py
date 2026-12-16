@@ -569,6 +569,7 @@ class State:
     def compute_summary(self, day, cutoff=None):
         historical = day < self.day
         count = late = exploited = risk = 0
+        terms = {}
         for deployment in self.deployments.values():
             if historical:
                 criticality = value_at(deployment.snapshots, day)[0]
@@ -579,17 +580,20 @@ class State:
             for advisory_id, opened in exposures:
                 if opened is None:
                     continue
-                advisory = self.advisories[advisory_id]
-                severity, grace = (advisory.terms_at(day) if historical and advisory.amended_day is not None
-                                   else (advisory.severity, advisory.grace))
-                is_exploited = advisory.exploited_at(day, cutoff)
+                if advisory_id not in terms:
+                    advisory = self.advisories[advisory_id]
+                    severity, grace = (advisory.terms_at(day) if historical and advisory.amended_day is not None
+                                       else (advisory.severity, advisory.grace))
+                    is_exploited = advisory.exploited_at(day, cutoff)
+                    terms[advisory_id] = (severity * (10 if is_exploited else 1), grace, is_exploited)
+                base_weight, grace, is_exploited = terms[advisory_id]
                 count += 1
                 exploited += is_exploited
                 if deployment.acceptances and deployment.accepted_until(advisory_id, day) is not None:
                     continue
                 overdue = day > opened + grace
                 late += overdue
-                risk += criticality * severity * (10 if is_exploited else 1) * (5 if overdue else 1)
+                risk += criticality * base_weight * (5 if overdue else 1)
         return {"day": day, "open_exposures": count, "overdue": late,
                 "exploited_open": exploited, "risk": risk}
 
@@ -648,35 +652,50 @@ def exposure_timeline(deployment, advisory, start, day, cutoff=None):
 
 def corrected_opening(deployment, advisory, start, day, cutoff, windows, openings):
     revisions = advisory.revisions
-    revision = revisions[-1]
-    if revision[0][0] > day:
-        revision = revisions[bisect_right(revisions, day, key=lambda row: row[0][0]) - 1]
-    if revision[0][0] >= start:
-        return opened_at(exposure_timeline(deployment, advisory, start, day, cutoff), day)
-
-    # When ranges stay constant through the correction, advisories can share
-    # the scan walk. The earlier opening, if it survives, is specific to the pair.
+    revision = len(revisions) - 1
+    if revisions[revision][0][0] > day:
+        revision = bisect_right(revisions, day, key=lambda row: row[0][0]) - 1
     package = advisory.package
     window_key = package, start
-    key = window_key, revision[1]
-    if key not in openings:
-        if window_key not in windows:
-            scans = deployment.scans
-            first = bisect_left(scans, start, key=lambda scan: scan[0][0])
-            end = bisect_right(scans, day, key=lambda scan: scan[0][0])
-            before, _ = deployment.inventory_at(start - 1, cutoff)
-            observations = [(-1, before.get(package))]
-            observations.extend((scan_day, packages.get(package)) for (scan_day, sequence), packages
-                                in scans[first:end] if sequence < cutoff)
-            windows[window_key] = [(scan_day, None if version is None else version_key(package[0], version))
-                                   for scan_day, version in observations]
-        opened = None
-        for scan_day, version in windows[window_key]:
-            if version is None or not any(in_range(version, bounds) for bounds in revision[1]):
-                opened = None
-            elif opened is None:
-                opened = scan_day
-        openings[key] = opened
-    opened = openings[key]
+    if window_key not in windows:
+        scans = deployment.scans
+        first = bisect_left(scans, start, key=lambda scan: scan[0][0])
+        end = bisect_right(scans, day, key=lambda scan: scan[0][0])
+        before, _ = deployment.inventory_at(start - 1, cutoff)
+        observations = [((-1, 0), before.get(package))]
+        observations.extend((moment, packages.get(package)) for moment, packages
+                            in scans[first:end] if moment[1] < cutoff)
+        windows[window_key] = [(moment, None if version is None else version_key(package[0], version))
+                               for moment, version in observations]
+    observations = windows[window_key]
+    # Constant ranges share the same scan walk. An opening that survives from
+    # before the correction still uses the original pair's history.
+    if revisions[revision][0][0] < start:
+        key = window_key, revisions[revision][1]
+        if key not in openings:
+            openings[key] = last_opening(observations, revisions, revision, start)
+        opened = openings[key]
+    else:
+        opened = last_opening(observations, revisions, revision, start)
     return (opened_at(deployment.exposure_history.get(advisory.advisory_id, ()), start - 1)
             if opened == -1 else opened)
+
+
+def last_opening(observations, revisions, revision, start):
+    """Walk only the final uninterrupted exposure in the corrected window."""
+    scan = len(observations) - 1
+    opened = None
+    while revision >= 0:
+        scan_moment, version = observations[scan]
+        revision_moment, ranges, _, _ = revisions[revision]
+        if version is None or not any(in_range(version, bounds) for bounds in ranges):
+            break
+        if scan_moment > revision_moment:
+            opened = scan_moment[0]
+            scan -= 1
+        elif revision_moment[0] >= start:
+            opened = revision_moment[0]
+            revision -= 1
+        else:
+            return -1
+    return opened
