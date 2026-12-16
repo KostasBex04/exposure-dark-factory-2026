@@ -14,20 +14,21 @@ import validation as v
 
 
 class API:
-    def __init__(self, directory):
+    def __init__(self, directory, snapshot_key):
         self.lock = threading.Lock()
+        self.snapshot_key = snapshot_key
         self.journal = storage.Journal(directory)
         self.state, self.cache = storage.restore(self.journal)
 
     def dispatch(self, method, path, query, headers, raw):
         try:
             if method == "GET" and path == "/health":
-                return 200, {}
+                return 200, {"status": "ok"}
             if method == "GET" and path == "/_test/export":
                 with self.lock:
                     baseline = self.journal.baseline()
                     entries = list(self.journal.entries())
-                return 200, storage.export(baseline, entries)
+                return 200, storage.export(baseline, entries, self.snapshot_key)
             if method == "POST" and path in ("/_test/reset", "/_test/import"):
                 return self.replace(path, raw)
             with self.lock:
@@ -42,7 +43,7 @@ class API:
             v.reset(body)
             state, cache, baseline, entries = State(body), {}, v.encode(body), ()
         else:
-            state, cache, baseline, entries = storage.import_snapshot(body)
+            state, cache, baseline, entries = storage.import_snapshot(body, self.snapshot_key)
         with self.lock:
             self.journal.replace(baseline, entries)
             self.state, self.cache = state, cache
@@ -219,7 +220,11 @@ class HTTPServer(ThreadingHTTPServer):
 
 def main():
     directory = os.environ.get("DATA_DIR", Path(__file__).with_name("data"))
-    api = API(directory)
+    key_path = Path(os.environ.get("EXPOSURE_SNAPSHOT_KEY_FILE", "/run/exposure/snapshot.key"))
+    snapshot_key = key_path.read_bytes()
+    if len(snapshot_key) != 32:
+        raise ValueError("The snapshot key must contain exactly 32 bytes")
+    api = API(directory, snapshot_key)
     with HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8080"))), Handler) as server:
         server.api = api
         server.serve_forever()

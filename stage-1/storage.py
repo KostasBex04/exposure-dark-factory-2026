@@ -9,7 +9,8 @@ from routes import resource_exists, route_for
 import validation as v
 
 
-FORMAT = "exposure-journal-v1"
+FORMAT = "exposure-journal-v2"
+ENVELOPE_PREFIX = f'{{"format":"{FORMAT}","state":'.encode("ascii")
 
 
 class Journal:
@@ -91,17 +92,24 @@ def restore(journal):
     return state, cache
 
 
-def export(baseline, entries):
+def snapshot_tag(key, payload):
+    mac = hmac.new(key, ENVELOPE_PREFIX, "sha256")
+    mac.update(payload)
+    mac.update(b"}")
+    return mac.hexdigest()
+
+
+def export(baseline, entries, key):
     payload = b'{"events":[' + b",".join(entries) + b'],"reset":' + baseline + b"}"
-    checksum = hashlib.sha256(payload).hexdigest().encode("ascii")
-    return b'{"format":"' + FORMAT.encode("ascii") + b'","sha256":"' + checksum + b'","state":' + payload + b"}"
+    tag = snapshot_tag(key, payload).encode("ascii")
+    return ENVELOPE_PREFIX + payload + b',"tag":"' + tag + b'"}'
 
 
-def import_snapshot(document):
-    v.fields(document, ("format", "sha256", "state"))
+def import_snapshot(document, key):
+    v.fields(document, ("format", "state", "tag"))
     v.require(document["format"] == FORMAT)
-    checksum = document["sha256"]
-    v.require(type(checksum) is str and re.fullmatch(r"[0-9a-f]{64}", checksum) is not None)
+    tag = document["tag"]
+    v.require(type(tag) is str and re.fullmatch(r"[0-9a-f]{64}", tag) is not None)
     payload = document["state"]
     v.fields(payload, ("reset", "events"))
     v.require(type(payload["events"]) is list)
@@ -109,7 +117,7 @@ def import_snapshot(document):
         canonical = v.encode(payload)
     except RecursionError as exc:
         raise v.Invalid from exc
-    v.require(hmac.compare_digest(checksum, hashlib.sha256(canonical).hexdigest()))
+    v.require(hmac.compare_digest(tag, snapshot_tag(key, canonical)))
     del canonical
 
     baseline = payload["reset"]

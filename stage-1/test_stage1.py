@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 from random import Random
+from secrets import token_bytes
 import socket
 import subprocess
 import sys
@@ -51,7 +52,7 @@ def wait_ready(port):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         try:
-            if send(port, "GET", "/health")[0] == 200:
+            if send(port, "GET", "/health") == (200, {"status": "ok"}):
                 return
         except OSError:
             time.sleep(0.025)
@@ -59,15 +60,17 @@ def wait_ready(port):
 
 
 class Service:
-    def __init__(self, directory):
+    def __init__(self, directory, key_file):
         self.directory = directory
+        self.key_file = key_file
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
         self.process = None
 
     def start(self):
-        env = dict(os.environ, PORT=str(self.port), DATA_DIR=self.directory)
+        env = dict(os.environ, PORT=str(self.port), DATA_DIR=self.directory,
+                   EXPOSURE_SNAPSHOT_KEY_FILE=str(self.key_file))
         self.process = subprocess.Popen([sys.executable, "-B", str(ROOT / "server.py")], env=env)
         wait_ready(self.port)
 
@@ -79,10 +82,17 @@ class Service:
 
 
 class Stage1(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        key_directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(key_directory.cleanup)
+        cls.key_file = Path(key_directory.name, "snapshot.key")
+        cls.key_file.write_bytes(token_bytes(32))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.service = Service(self.directory.name)
+        self.service = Service(self.directory.name, self.key_file)
         self.addCleanup(self.service.stop)
         self.service.start()
         self.keys = count()
@@ -257,32 +267,67 @@ class Stage1(unittest.TestCase):
         self.scan("A", 0, ("p", "1.0.0"))
         plan = self.mutate("/plans", {"day": 0, "slots": 2}, "ops", "plan")
         self.mutate("/tokens", {"role": "scanner", "token": "new-scanner", "day": 1}, "ops")
-        self.assertEqual(self.mutate("/deployments/A/scans", {"day": 2, "packages": []}, "new-scanner", "gone")[0], 200)
+        missing = {"day": 2, "packages": [{"package": "p", "version": "2.0.0"}]}
+        refused = self.mutate("/deployments/A/scans", missing, "new-scanner", "refused")
+        self.assert_error(refused, 409, "unknown_release")
+        self.mutate("/deployments/A/changes", {"day": 3, "criticality": 5}, "ops")
         snapshot = self.request("GET", "/_test/export")[1]
+        self.assertEqual(set(snapshot), {"format", "state", "tag"})
+
+        # A reset-only journal is consistent on its own, but it has no valid tag.
+        altered = copy.deepcopy(snapshot)
+        altered["state"]["events"].clear()
+        canonical = json.dumps(altered["state"], sort_keys=True, separators=(",", ":")).encode()
+        unauthenticated = dict(altered, tag=hashlib.sha256(canonical).hexdigest())
+        legacy = {"format": "exposure-journal-v1", "state": altered["state"],
+                  "sha256": unauthenticated["tag"]}
+        missing_tag = {name: value for name, value in snapshot.items() if name != "tag"}
+
         with tempfile.TemporaryDirectory() as directory:
-            clone = Service(directory)
+            clone = Service(directory, self.key_file)
             try:
                 clone.start()
+                before = send(clone.port, "GET", "/_test/export")
+                self.assert_error(send(clone.port, "POST", "/_test/import", unauthenticated),
+                                  422, "validation_failed")
+                self.assertEqual(send(clone.port, "GET", "/_test/export"), before)
                 self.assertEqual(send(clone.port, "POST", "/_test/import", snapshot), (204, None))
-                self.assertEqual(send(clone.port, "GET", "/_test/export")[1], snapshot)
-                self.assertEqual(send(clone.port, "POST", "/plans", {"slots": 2, "day": 0}, "ops", "plan"), plan)
-                self.assertEqual(send(clone.port, "GET", "/deployments/A", token="ops"), self.request(
-                    "GET", "/deployments/A", token="ops"))
-                for recompute in (False, True):
-                    tampered = copy.deepcopy(snapshot)
-                    tampered["state"]["events"][0][-1]["release"]["day"] = 44
-                    if recompute:
-                        canonical = json.dumps(tampered["state"], sort_keys=True, separators=(",", ":")).encode()
-                        tampered["sha256"] = hashlib.sha256(canonical).hexdigest()
-                    self.assert_error(send(clone.port, "POST", "/_test/import", tampered), 422, "validation_failed")
+                for invalid in (altered, unauthenticated, legacy, missing_tag, dict(snapshot, tag="invalid")):
+                    self.assert_error(send(clone.port, "POST", "/_test/import", invalid), 422, "validation_failed")
                     self.assertEqual(send(clone.port, "GET", "/_test/export")[1], snapshot)
                 clone.stop()
                 clone.start()
+                self.assertEqual(send(clone.port, "GET", "/_test/export")[1], snapshot)
                 self.assertEqual(send(clone.port, "GET", "/summary", token="ops"),
-                                 (200, {"day": 2, "open_exposures": 0, "overdue": 0,
-                                        "exploited_open": 0, "risk": 0}))
+                                 (200, {"day": 3, "open_exposures": 1, "overdue": 0,
+                                        "exploited_open": 0, "risk": 350}))
+                for path, token in (("/deployments/A", "team-a"), ("/exposures", "ops"),
+                                    ("/advisories/only", "ops")):
+                    self.assertEqual(send(clone.port, "GET", path, token=token),
+                                     self.request("GET", path, token=token))
+                self.assertEqual(send(clone.port, "POST", "/plans", {"slots": 2, "day": 0}, "ops", "plan"), plan)
+                self.assertEqual(send(clone.port, "POST", "/deployments/A/scans", missing,
+                                      "new-scanner", "refused"), refused)
+                self.assert_error(send(clone.port, "POST", "/deployments/A/scans", missing,
+                                       "scanner", "refused"), 401, "unauthenticated")
             finally:
                 clone.stop()
+
+    def test_import_rejects_genuine_snapshot_from_different_key(self):
+        self.release("1.0.0")
+        snapshot = self.request("GET", "/_test/export")
+        with tempfile.TemporaryDirectory() as directory:
+            other_key = Path(directory, "snapshot.key")
+            other_key.write_bytes(token_bytes(32))
+            other = Service(directory, other_key)
+            try:
+                other.start()
+                foreign = send(other.port, "GET", "/_test/export")
+                self.assertEqual(foreign[0], 200)
+                self.assert_error(self.request("POST", "/_test/import", foreign[1]), 422, "validation_failed")
+                self.assertEqual(self.request("GET", "/_test/export"), snapshot)
+            finally:
+                other.stop()
 
 
 class Planner(unittest.TestCase):
