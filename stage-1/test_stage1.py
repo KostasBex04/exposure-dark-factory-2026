@@ -1,0 +1,431 @@
+import copy
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+from random import Random
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from itertools import count
+
+
+ROOT = Path(os.environ.get("EXPOSURE_APP_ROOT", Path(__file__).parent))
+FIXTURE = {
+    "teams": [{"team_id": "alpha", "token": "team-a"}, {"team_id": "beta", "token": "team-b"}],
+    "deployments": [
+        {"deployment_id": "A", "team_id": "alpha", "criticality": 3, "windows": [0]},
+        {"deployment_id": "a", "team_id": "beta", "criticality": 5, "windows": [0, 1, 2]},
+        {"deployment_id": "b", "team_id": "alpha", "criticality": 1, "windows": [1]},
+    ],
+    "feed_token": "feed",
+    "scanner_token": "scanner",
+    "ops_token": "ops",
+}
+
+
+def send(port, method, path, body=None, token=None, key=None):
+    headers = {"Content-Type": "application/json"}
+    if token is not None:
+        headers["Authorization"] = "Bearer " + token
+    if key is not None:
+        headers["Idempotency-Key"] = key
+    if body is not None and not isinstance(body, bytes):
+        body = json.dumps(body).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(method, path, body, headers)
+        response = conn.getresponse()
+        payload = response.read()
+        return response.status, json.loads(payload) if payload else None
+    finally:
+        conn.close()
+
+
+def wait_ready(port):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            if send(port, "GET", "/health")[0] == 200:
+                return
+        except OSError:
+            time.sleep(0.025)
+    raise TimeoutError("Service did not become ready")
+
+
+class Service:
+    def __init__(self, directory):
+        self.directory = directory
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        self.process = None
+
+    def start(self):
+        env = dict(os.environ, PORT=str(self.port), DATA_DIR=self.directory)
+        self.process = subprocess.Popen([sys.executable, "-B", str(ROOT / "server.py")], env=env)
+        wait_ready(self.port)
+
+    def stop(self):
+        if self.process is not None:
+            self.process.kill()
+            self.process.wait(timeout=10)
+            self.process = None
+
+
+class Stage1(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.service = Service(self.directory.name)
+        self.addCleanup(self.service.stop)
+        self.service.start()
+        self.keys = count()
+        self.assertEqual(self.request("POST", "/_test/reset", FIXTURE), (204, None))
+
+    def request(self, method, path, body=None, token=None, key=None):
+        return send(self.service.port, method, path, body, token, key)
+
+    def mutate(self, path, body, token, key=None):
+        return self.request("POST", path, body, token, str(next(self.keys)) if key is None else key)
+
+    def assert_error(self, response, status, code):
+        self.assertEqual(response[0], status)
+        self.assertEqual(response[1]["error"]["code"], code)
+        self.assertTrue(response[1]["error"]["message"])
+
+    def release(self, version, day=0, package="p"):
+        result = self.mutate("/releases", {"package": package, "version": version, "day": day}, "feed")
+        self.assertEqual(result[0], 201, result)
+
+    def advisory(self, name, day, severity, intervals, package="p"):
+        result = self.mutate("/advisories", {
+            "advisory_id": name, "package": package,
+            "ranges": [{"introduced": lower, "fixed": upper} for lower, upper in intervals],
+            "severity": severity, "likelihood": 1000, "day": day,
+        }, "feed")
+        self.assertEqual(result[0], 201, result)
+
+    def scan(self, deployment, day, *records):
+        result = self.mutate(f"/deployments/{deployment}/scans", {
+            "day": day, "packages": [{"package": p, "version": v} for p, v in records],
+        }, "scanner")
+        self.assertEqual(result[0], 200, result)
+        return result[1]["deployment"]
+
+    def exposures(self):
+        return self.request("GET", "/exposures", token="ops")[1]["exposures"]
+
+    def test_validation_order_and_refusals(self):
+        path = "/deployments/missing/scans"
+        self.assert_error(self.request("POST", path, b"{"), 401, "unauthenticated")
+        self.assert_error(self.request("POST", path, b"{", "feed"), 403, "forbidden")
+        self.assert_error(self.request("POST", path, b"{", "scanner"), 404, "not_found")
+        invalid = [
+            {"day": True, "package": "p", "version": "1.0.0"},
+            {"day": 0, "package": "p", "version": "01.0.0"},
+            {"day": 0, "package": "p", "version": "1000000000.0.0"},
+            {"day": 0, "package": "p", "version": "1.0.0\n"},
+            {"day": 0, "package": "p", "version": "1.0.0", "extra": 0},
+            b'{"day":0,"day":1,"package":"p","version":"1.0.0"}',
+        ]
+        for body in invalid:
+            self.assert_error(self.mutate("/releases", body, "feed"), 422, "validation_failed")
+        release = {"day": 5, "package": "p", "version": "1.0.0"}
+        self.assert_error(self.request("POST", "/releases", release, "feed"), 422, "validation_failed")
+        self.assert_error(self.request("POST", "/releases", release, "feed", "k" * 201), 422, "validation_failed")
+        missing = {"day": 7, "packages": [{"package": "p", "version": "1.0.0"}]}
+        refused = self.mutate("/deployments/A/scans", missing, "scanner", "held")
+        self.assert_error(refused, 409, "unknown_release")
+        self.assertEqual(self.request("GET", "/summary", token="ops")[1]["day"], 0)
+        accepted = self.mutate("/releases", release, "feed", "held")
+        self.assertEqual(accepted[0], 201)
+        self.assertEqual(self.mutate("/releases", dict(reversed(list(release.items()))), "feed", "held"), accepted)
+        self.assertEqual(self.mutate("/deployments/A/scans", missing, "scanner", "held"), refused)
+        self.assert_error(self.mutate("/deployments/a/scans", missing, "scanner", "held"),
+                          409, "idempotency_key_reuse")
+        self.assert_error(self.mutate("/releases", dict(release, day=1), "feed"), 409, "stale_time")
+        self.assert_error(self.mutate("/releases", release, "feed"), 409, "already_released")
+        bad_reset = copy.deepcopy(FIXTURE)
+        bad_reset["deployments"][0]["windows"] = [True]
+        self.assert_error(self.request("POST", "/_test/reset", bad_reset), 422, "validation_failed")
+        self.assertEqual(self.request("GET", "/summary", token="ops")[1]["day"], 5)
+
+    def test_exposure_lifecycle_access_pagination_and_exact_summary(self):
+        self.advisory("a", 0, 90, [("1.0.0", "1.10.0")])
+        self.release("1.0.0")
+        self.release("1.9.0")
+        self.release("1.10.0")
+        self.scan("A", 2, ("p", "1.0.0"))
+        self.scan("a", 2, ("p", "1.9.0"))
+        self.advisory("A", 3, 70, [(None, "1.10.0"), ("1.9.0", "1.10.0")])
+        self.scan("A", 4, ("p", "1.9.0"))
+        page = self.request("GET", "/exposures?limit=1", token="ops")[1]
+        self.assertEqual([(x["deployment_id"], x["advisory_id"]) for x in page["exposures"]], [("A", "A")])
+        self.assertTrue(page["has_more"])
+        page = self.request("GET", "/exposures?after=A%2FA", token="ops")[1]
+        self.assertEqual([(x["deployment_id"], x["advisory_id"]) for x in page["exposures"]],
+                         [("A", "a"), ("a", "A"), ("a", "a")])
+        self.assertFalse(page["has_more"])
+        self.assertEqual((page["exposures"][0]["opened_day"], page["exposures"][0]["fix_by"]), (2, 9))
+        self.assertEqual(page["exposures"][0]["version"], "1.9.0")
+        self.assert_error(self.request("GET", "/deployments/a", token="team-a"), 404, "not_found")
+        self.assert_error(self.request("GET", "/exposures?deployment_id=a", token="team-a"), 404, "not_found")
+        self.assert_error(self.request("GET", "/exposures?limit=0", token="ops"), 422, "validation_failed")
+        self.assert_error(self.request("GET", "/exposures?after=a/a/a", token="ops"), 422, "validation_failed")
+        self.assertEqual({x["deployment_id"] for x in self.request("GET", "/exposures", token="team-a")[1]["exposures"]},
+                         {"A"})
+        self.scan("A", 5, ("p", "1.10.0"))
+        self.scan("A", 6, ("p", "1.9.0"))
+        result = self.mutate("/advisories/a/exploited", {"day": 9}, "feed")
+        self.assertEqual(result[1]["advisory"]["exploited_day"], 9)
+        self.assertEqual(self.request("GET", "/advisories/a", token="ops"), result)
+        self.assertEqual(self.request("GET", "/summary", token="ops")[1],
+                         {"day": 9, "open_exposures": 4, "overdue": 0, "exploited_open": 2, "risk": 7760})
+        day = 10 ** 120
+        result = self.mutate("/deployments/A/changes", {"day": day, "criticality": 4, "windows": [6, 2]}, "ops")
+        self.assertEqual(result[1]["deployment"]["windows"], [6, 2])
+        self.assertEqual(self.request("GET", "/summary", token="ops")[1],
+                         {"day": day, "open_exposures": 4, "overdue": 4, "exploited_open": 2, "risk": 43650})
+        reopened = next(x for x in self.exposures() if (x["deployment_id"], x["advisory_id"]) == ("A", "a"))
+        self.assertEqual((reopened["opened_day"], reopened["fix_by"]), (6, 13))
+        self.scan("A", day)
+        self.assertEqual({x["deployment_id"] for x in self.exposures()}, {"a"})
+
+    def test_plan_windows_targets_slots_and_scanner_authority(self):
+        for version in ("1.0.0", "1.9.0", "1.10.0"):
+            self.release(version)
+        self.release("2.0.0", package="q")
+        self.release("2.0.1", package="q")
+        self.advisory("one", 0, 70, [(None, "1.9.0")])
+        self.advisory("two", 0, 95, [("1.9.0", "1.10.0")])
+        self.advisory("zero", 0, 0, [(None, "2.0.1")], package="q")
+        self.advisory("new", 0, 1, [("2.0.1", None)], package="q")
+        for deployment in ("A", "a", "b"):
+            public = self.scan(deployment, 0, ("q", "2.0.0"), ("p", "1.0.0"))
+            self.assertEqual([x["package"] for x in public["packages"]], ["p", "q"])
+        before = self.exposures()
+        result = self.mutate("/plans", {"day": 0, "slots": 20}, "ops")
+        self.assertEqual(result[0], 201)
+        self.assertEqual(result[1]["plan"]["upgrades"], [
+            {"deployment_id": "A", "package": "p", "version": "1.10.0"},
+            {"deployment_id": "a", "package": "p", "version": "1.10.0"},
+            {"deployment_id": "a", "package": "q", "version": "2.0.1"},
+            {"deployment_id": "A", "package": "q", "version": "2.0.1"},
+        ])
+        self.assertEqual(self.exposures(), before)
+        self.assert_error(self.mutate("/plans", {"day": 0, "slots": 0}, "ops"), 409, "already_planned")
+        result = self.mutate("/plans", {"day": 1, "slots": 0}, "ops")
+        self.assertEqual(result[1]["plan"]["upgrades"], [])
+        self.scan("A", 1, ("p", "1.10.0"), ("q", "2.0.1"))
+        self.assertEqual([(x["advisory_id"], x["opened_day"]) for x in self.exposures() if x["deployment_id"] == "A"],
+                         [("new", 1)])
+
+    def test_rotation_concurrency_and_hard_restart(self):
+        payload = {"day": 2, "package": "p", "version": "1.0.0"}
+        with ThreadPoolExecutor(max_workers=50) as clients:
+            outcomes = list(clients.map(lambda _: self.mutate("/releases", payload, "feed", "same"), range(50)))
+        self.assertEqual(len(outcomes), 50)
+        self.assertTrue(all(result == outcomes[0] for result in outcomes))
+        self.assertEqual(outcomes[0][0], 201)
+        refused_body = dict(payload)
+        refused = self.mutate("/releases", refused_body, "feed", "refused")
+        self.assert_error(refused, 409, "already_released")
+        self.assertEqual(self.mutate("/tokens", {"role": "feed", "token": "new-feed", "day": 3}, "ops"),
+                         (200, {"token": {"role": "feed", "day": 3}}))
+        self.assertEqual(self.mutate("/tokens", {"team_id": "alpha", "token": "new-team", "day": 3}, "ops"),
+                         (200, {"token": {"team_id": "alpha", "day": 3}}))
+        self.assert_error(self.mutate("/tokens", {"role": "scanner", "token": "feed", "day": 4}, "ops"),
+                          409, "token_taken")
+        self.service.stop()
+        self.service.start()
+        self.assert_error(self.mutate("/releases", payload, "feed", "same"), 401, "unauthenticated")
+        self.assertEqual(self.mutate("/releases", payload, "new-feed", "same"), outcomes[0])
+        self.assertEqual(self.mutate("/releases", refused_body, "new-feed", "refused"), refused)
+        self.assertEqual(self.request("GET", "/deployments/A", token="new-team")[0], 200)
+        self.assertEqual(self.request("GET", "/summary", token="ops")[1]["day"], 3)
+
+    def test_export_import_to_separate_instance_and_invalid_import_atomicity(self):
+        self.release("1.0.0")
+        self.release("1.1.0")
+        self.advisory("only", 0, 70, [(None, "1.1.0")])
+        self.scan("A", 0, ("p", "1.0.0"))
+        plan = self.mutate("/plans", {"day": 0, "slots": 2}, "ops", "plan")
+        self.mutate("/tokens", {"role": "scanner", "token": "new-scanner", "day": 1}, "ops")
+        self.assertEqual(self.mutate("/deployments/A/scans", {"day": 2, "packages": []}, "new-scanner", "gone")[0], 200)
+        snapshot = self.request("GET", "/_test/export")[1]
+        with tempfile.TemporaryDirectory() as directory:
+            clone = Service(directory)
+            try:
+                clone.start()
+                self.assertEqual(send(clone.port, "POST", "/_test/import", snapshot), (204, None))
+                self.assertEqual(send(clone.port, "GET", "/_test/export")[1], snapshot)
+                self.assertEqual(send(clone.port, "POST", "/plans", {"slots": 2, "day": 0}, "ops", "plan"), plan)
+                self.assertEqual(send(clone.port, "GET", "/deployments/A", token="ops"), self.request(
+                    "GET", "/deployments/A", token="ops"))
+                for recompute in (False, True):
+                    tampered = copy.deepcopy(snapshot)
+                    tampered["state"]["events"][0][-1]["release"]["day"] = 44
+                    if recompute:
+                        canonical = json.dumps(tampered["state"], sort_keys=True, separators=(",", ":")).encode()
+                        tampered["sha256"] = hashlib.sha256(canonical).hexdigest()
+                    self.assert_error(send(clone.port, "POST", "/_test/import", tampered), 422, "validation_failed")
+                    self.assertEqual(send(clone.port, "GET", "/_test/export")[1], snapshot)
+                clone.stop()
+                clone.start()
+                self.assertEqual(send(clone.port, "GET", "/summary", token="ops"),
+                                 (200, {"day": 2, "open_exposures": 0, "overdue": 0,
+                                        "exploited_open": 0, "risk": 0}))
+            finally:
+                clone.stop()
+
+
+class Planner(unittest.TestCase):
+    def test_scoring_matches_direct_risk_calculation(self):
+        sys.path.insert(0, str(ROOT))
+        try:
+            from domain import State
+            from planning import make_plan
+        finally:
+            sys.path.pop(0)
+
+        rng = Random(197)
+        releases = [f"1.0.{i}" for i in range(15)]
+        for _ in range(30):
+            state = State(FIXTURE)
+            for version in releases:
+                state.apply("release", None, {"day": 0, "package": "p", "version": version})
+            for i in range(12):
+                ranges = []
+                for _ in range(3):
+                    left, right = sorted(rng.sample(releases, 2), key=releases.index)
+                    ranges.append({"introduced": left, "fixed": right})
+                state.apply("advisory", None, {
+                    "day": 0, "advisory_id": f"A{i:02}", "package": "p", "ranges": ranges,
+                    "severity": rng.randrange(101), "likelihood": 0,
+                })
+            for i, deployment in enumerate(state.deployments.values()):
+                deployment.windows = [0, i + 1]
+                state.apply("scan", deployment.deployment_id, {
+                    "day": i * 7, "packages": [{"package": "p", "version": rng.choice(releases)}],
+                })
+            for name in rng.sample(list(state.advisories), 4):
+                state.apply("exploit", name, {"day": 21})
+            day, slots = rng.choice((28, 91, 98, 182)), rng.randrange(4)
+
+            expected = []
+            for deployment in state.deployments.values():
+                horizon = deployment.windows[1]
+                current = releases.index(deployment.packages["p"])
+                advisory_sets = [
+                    {a.advisory_id for a in state.advisories.values() if a.contains(10**18 + patch)}
+                    for patch in range(len(releases))
+                ]
+                current_set = advisory_sets[current]
+                self.assertEqual(current_set, set(deployment.exposures))
+                candidates = []
+                for target in range(current + 1, len(releases)):
+                    target_set = advisory_sets[target]
+                    if not current_set - target_set:
+                        continue
+                    score = 0
+                    for offset in range(horizon):
+                        for advisory_id in current_set ^ target_set:
+                            advisory = state.advisories[advisory_id]
+                            weight = advisory.severity * (10 if advisory.exploited_day is not None else 1)
+                            if advisory_id in current_set:
+                                overdue = day + offset > deployment.exposures[advisory_id].fix_by
+                                score += weight * (5 if overdue else 1)
+                            else:
+                                score -= weight
+                    candidates.append((-score * deployment.criticality, target))
+                if candidates:
+                    loss, target = min(candidates)
+                    expected.append((loss, deployment.deployment_id, target))
+            self.assertEqual(make_plan(state, day, slots), [
+                {"deployment_id": deployment_id, "package": "p", "version": releases[target]}
+                for _, deployment_id, target in sorted(expected)[:slots]
+            ])
+
+
+def verify_capacity(port):
+    """Exercise the stated volume and concurrency limits on a disposable instance."""
+    fixture = {
+        "teams": [{"team_id": f"team{i:02}", "token": f"token{i:02}"} for i in range(20)],
+        "deployments": [
+            {"deployment_id": f"D{i:03}", "team_id": f"team{i % 20:02}", "criticality": i % 5 + 1,
+             "windows": [0] if i % 2 else [0, 3]}
+            for i in range(300)
+        ],
+        "feed_token": "feed", "scanner_token": "scanner", "ops_token": "ops",
+    }
+    assert send(port, "POST", "/_test/reset", fixture) == (204, None)
+    keys = count()
+    slowest = 0.0
+
+    def post(path, body, token, status):
+        nonlocal slowest
+        start = time.monotonic()
+        actual, result = send(port, "POST", path, body, token, str(next(keys)))
+        slowest = max(slowest, time.monotonic() - start)
+        assert actual == status, (path, actual, result)
+        return result
+
+    others = [f"pkg{i:02}" for i in range(99)]
+    for package in others:
+        post("/releases", {"package": package, "version": "1.0.0", "day": 0}, "feed", 201)
+    for patch in range(2901):
+        post("/releases", {"package": "p", "version": f"1.0.{patch}", "day": 0}, "feed", 201)
+    for i in range(600):
+        ranges = [{"introduced": None, "fixed": f"1.0.{i + 1}"}]
+        for j in range(9):
+            lower = 600 + (i * 13 + j * 253) % 2280
+            ranges.append({"introduced": f"1.0.{lower}", "fixed": f"1.0.{lower + 19}"})
+        post("/advisories", {"advisory_id": f"A{i:03}", "package": "p", "ranges": ranges,
+                            "severity": 10 + i % 91, "likelihood": 500, "day": 0}, "feed", 201)
+    for i in range(300):
+        packages = [{"package": "p", "version": f"1.0.{i}"}]
+        packages.extend({"package": others[(i + j) % 99], "version": "1.0.0"} for j in range(29))
+        post(f"/deployments/D{i:03}/scans", {"day": i // 2, "packages": packages}, "scanner", 200)
+
+    start = time.monotonic()
+    plan = post("/plans", {"day": 175, "slots": 1000}, "ops", 201)["plan"]
+    plan_time = time.monotonic() - start
+    assert len(plan["upgrades"]) == 300
+    for upgrade in plan["upgrades"]:
+        assert upgrade["package"] == "p"
+        assert int(upgrade["version"].split(".")[-1]) > int(upgrade["deployment_id"][1:])
+
+    start = time.monotonic()
+    status, summary = send(port, "GET", "/summary", token="ops")
+    summary_time = time.monotonic() - start
+    assert status == 200 and summary["open_exposures"] == sum(600 - i for i in range(300))
+
+    def read_page(i):
+        start = time.monotonic()
+        status, page = send(port, "GET", f"/exposures?after=D{i:03}/A050&limit=100", token="ops")
+        assert status == 200 and len(page["exposures"]) == 100
+        return time.monotonic() - start
+
+    with ThreadPoolExecutor(max_workers=50) as clients:
+        concurrent_time = max(clients.map(read_page, range(50)))
+    status, snapshot = send(port, "GET", "/_test/export")
+    assert status == 200
+    start = time.monotonic()
+    assert send(port, "POST", "/_test/import", snapshot) == (204, None)
+    import_time = time.monotonic() - start
+    assert send(port, "GET", "/summary", token="ops") == (200, summary)
+    print(f"Capacity fixture: 20 teams, 300 deployments, 100 packages, 3,000 releases, 600 advisories, "
+          f"30 packages per deployment; {summary['open_exposures']:,} open exposures.")
+    print(f"Plan {plan_time:.3f}s, slowest mutation {slowest:.3f}s, summary {summary_time:.3f}s, "
+          f"slowest of 50 concurrent pages {concurrent_time:.3f}s, import {import_time:.3f}s.")
+    assert max(plan_time, slowest, summary_time, concurrent_time) < 1 and import_time < 10
+
+
+if __name__ == "__main__":
+    unittest.main()

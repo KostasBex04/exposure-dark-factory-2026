@@ -1,0 +1,211 @@
+import json
+import re
+import sys
+
+
+# The contract puts no upper bound on a day and requires exact arithmetic.
+sys.set_int_max_str_digits(0)
+
+ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+PACKAGE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+PART = r"(?:0|[1-9][0-9]{0,8})"
+VERSION = re.compile(rf"{PART}\.{PART}\.{PART}")
+
+ERRORS = {
+    "validation_failed": (422, "The request does not match the endpoint's schema."),
+    "unauthenticated": (401, "A recognized bearer token is required."),
+    "forbidden": (403, "The caller cannot use this endpoint."),
+    "not_found": (404, "The requested resource was not found."),
+    "stale_time": (409, "The day precedes the highest accepted day."),
+    "idempotency_key_reuse": (409, "The key was used with a different request."),
+    "token_taken": (409, "This token has already been used."),
+    "already_released": (409, "This version of the package is already released."),
+    "already_exists": (409, "The advisory ID is already in use."),
+    "already_exploited": (409, "The advisory is already flagged as exploited."),
+    "unknown_release": (409, "The reported package version has not been released."),
+    "already_planned": (409, "A plan already exists for this day."),
+    "internal_error": (500, "The service could not complete the request."),
+}
+
+
+class Invalid(ValueError):
+    pass
+
+
+def require(condition):
+    if not condition:
+        raise Invalid
+
+
+def error(code):
+    status, message = ERRORS[code]
+    return status, {"error": {"code": code, "message": message}}
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs))
+    return result
+
+
+def reject_constant(_value):
+    raise Invalid
+
+
+def decode(raw):
+    try:
+        return json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_fields,
+            parse_float=reject_constant,
+            parse_constant=reject_constant,
+        )
+    except (ValueError, RecursionError) as exc:
+        raise Invalid from exc
+
+
+def encode(body):
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii")
+
+
+def fields(body, required, optional=()):
+    require(type(body) is dict)
+    actual = body.keys()
+    require(actual >= set(required) and actual <= set(required) | set(optional))
+
+
+def integer(value, minimum, maximum=None):
+    require(type(value) is int and value >= minimum and (maximum is None or value <= maximum))
+
+
+def matches(value, pattern):
+    return type(value) is str and pattern.fullmatch(value) is not None
+
+
+def identifier(value):
+    require(matches(value, ID))
+
+
+def token(value):
+    require(type(value) is str and bool(value))
+
+
+def key(value):
+    require(type(value) is str and 1 <= len(value) <= 200)
+
+
+def version(value):
+    require(matches(value, VERSION))
+    return version_number(value)
+
+
+def version_number(value):
+    major, minor, patch = (int(part) for part in value.split("."))
+    return (major * 1_000_000_000 + minor) * 1_000_000_000 + patch
+
+
+def windows(value):
+    require(type(value) is list and 1 <= len(value) <= 7)
+    for window in value:
+        integer(window, 0, 6)
+    require(len(set(value)) == len(value))
+
+
+def reset(body):
+    fields(body, ("teams", "deployments", "feed_token", "scanner_token", "ops_token"))
+    tokens = set()
+    for name in ("feed_token", "scanner_token", "ops_token"):
+        token(body[name])
+        tokens.add(body[name])
+    require(len(tokens) == 3)
+    teams = set()
+    require(type(body["teams"]) is list)
+    for team in body["teams"]:
+        fields(team, ("team_id", "token"))
+        team_id, value = team["team_id"], team["token"]
+        identifier(team_id)
+        token(value)
+        require(team_id not in teams and value not in tokens)
+        teams.add(team_id)
+        tokens.add(value)
+
+    deployments = set()
+    require(type(body["deployments"]) is list)
+    for deployment in body["deployments"]:
+        fields(deployment, ("deployment_id", "team_id", "criticality", "windows"))
+        deployment_id, team_id = deployment["deployment_id"], deployment["team_id"]
+        identifier(deployment_id)
+        identifier(team_id)
+        require(deployment_id not in deployments and team_id in teams)
+        integer(deployment["criticality"], 1, 5)
+        windows(deployment["windows"])
+        deployments.add(deployment_id)
+
+
+def released_version(body):
+    require(matches(body["package"], PACKAGE))
+    version(body["version"])
+
+
+def advisory(body):
+    identifier(body["advisory_id"])
+    require(matches(body["package"], PACKAGE))
+    integer(body["severity"], 0, 100)
+    integer(body["likelihood"], 0, 1000)
+    ranges = body["ranges"]
+    require(type(ranges) is list and 1 <= len(ranges) <= 10)
+    for interval in ranges:
+        fields(interval, ("introduced", "fixed"))
+        lower = None if interval["introduced"] is None else version(interval["introduced"])
+        upper = None if interval["fixed"] is None else version(interval["fixed"])
+        require(lower is None or upper is None or lower < upper)
+
+
+def scan(body):
+    require(type(body["packages"]) is list)
+    packages = set()
+    for item in body["packages"]:
+        fields(item, ("package", "version"))
+        released_version(item)
+        require(item["package"] not in packages)
+        packages.add(item["package"])
+
+
+def change(body):
+    require(len(body) >= 2)
+    if "windows" in body:
+        windows(body["windows"])
+    if "criticality" in body:
+        integer(body["criticality"], 1, 5)
+
+
+def token_change(body):
+    require(("team_id" in body) != ("role" in body))
+    if "team_id" in body:
+        identifier(body["team_id"])
+    else:
+        require(body["role"] in ("feed", "scanner"))
+    token(body["token"])
+
+
+def plan(body):
+    integer(body["slots"], 0, 1000)
+
+
+MUTATIONS = {
+    "release": (("package", "version"), (), released_version),
+    "advisory": (("advisory_id", "package", "ranges", "severity", "likelihood"), (), advisory),
+    "exploit": ((), (), None),
+    "scan": (("packages",), (), scan),
+    "change": ((), ("criticality", "windows"), change),
+    "token": (("token",), ("team_id", "role"), token_change),
+    "plan": (("slots",), (), plan),
+}
+
+
+def mutation(operation, body):
+    required, optional, validate = MUTATIONS[operation]
+    fields(body, ("day", *required), optional)
+    integer(body["day"], 0)
+    if validate is not None:
+        validate(body)
