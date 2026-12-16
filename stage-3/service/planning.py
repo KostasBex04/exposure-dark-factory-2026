@@ -211,6 +211,11 @@ class DependencySearch:
             for package, current in self.installed.installed.items()
         }
 
+    def accepts(self, selected, proposal):
+        if any(target not in self.targets.get(package, ()) for package, target in proposal.items()):
+            return False
+        return next(self.installed.violations(selected | proposal), None) is None
+
     def solve(self, deployment_id, selected, needed, used_slots, budget):
         pending = dict(selected)
         additional = set()
@@ -308,10 +313,13 @@ def plan_choices(state, day, slots, upgrades, stop_after_first=False):
             pair = deployment_id, advisory.package
             weights[pair] = max(weight, weights.get(pair, 0))
     ranks = sorted(weights, key=lambda pair: (-weights[pair], pair))
+    if not ranks:
+        return []
 
     searches = {}
     cohorts = {}
     solutions = {}
+    recent_bundles = {}
     failed_budget = {}
     found = []
     again = True
@@ -322,12 +330,13 @@ def plan_choices(state, day, slots, upgrades, stop_after_first=False):
             budget = slots - len(used_slots)
             if package in selected or (budget == 0 and package[0] == "plain"):
                 continue
+            deployment = state.deployments[deployment_id]
             search_key = deployment_id, package[0]
             if search_key not in searches:
                 ecosystem = package[0]
-                deployment = state.deployments[deployment_id]
                 inventory = tuple(sorted(
-                    (name, version_key(ecosystem, version)) for name, version in deployment.packages.items()
+                    (name, version_key(ecosystem, version))
+                    for name, version in deployment.packages.items()
                     if name[0] == ecosystem
                 ))
                 cohort = ecosystem, inventory
@@ -336,20 +345,32 @@ def plan_choices(state, day, slots, upgrades, stop_after_first=False):
                 searches[search_key] = cohorts[cohort]
             search = searches[search_key]
             fixed = {name: target for name, target in selected.items() if name[0] == package[0]}
-            query = search, package, frozenset(fixed.items())
+            bundle_key = package, frozenset(fixed.items())
+            query = search, bundle_key
+            coverage = state.coverage(package)
+            current = search.installed.installed[package]
+
+            def fits(bundle):
+                return bundle is not None and sum(slot_key(deployment_id, name, target) not in used_slots
+                                                  for name, target in bundle.items()) <= budget
+
             proposal = solutions.get(query)
-            if proposal is None or sum(slot_key(deployment_id, name, target) not in used_slots
-                                       for name, target in proposal.items()) > budget:
+            if not fits(proposal):
                 # Slots are only added, so the set of prepaid shared targets
                 # cannot change while the remaining budget stays the same.
                 if failed_budget.get(query) == budget:
                     continue
-                coverage = state.coverage(package)
-                current = search.installed.installed[package]
-                targets = (target for target in search.targets[package] if coverage.closes(current, target))
-                proposal = search.solve(deployment_id, fixed, (package, targets), used_slots, budget)
+                proposal = recent_bundles.get(bundle_key)
+                # Another inventory's bundle is only a candidate. Check the
+                # exposure, concrete target domains, requirements and slot cost
+                # on this deployment before using it.
+                if not (fits(proposal) and coverage.closes(current, proposal[package])
+                        and search.accepts(fixed, proposal)):
+                    targets = (target for target in search.targets[package] if coverage.closes(current, target))
+                    proposal = search.solve(deployment_id, fixed, (package, targets), used_slots, budget)
                 if proposal is not None:
                     solutions[query] = proposal
+                    recent_bundles[bundle_key] = proposal
             if proposal is None:
                 failed_budget[query] = budget
                 continue

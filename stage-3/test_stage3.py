@@ -558,6 +558,39 @@ class Stage3(unittest.TestCase):
         self.assertEqual(self.request("GET", "/exposures?as_of=2&ecosystem=plain&limit=1&after=A/A0",
                                       token="ops")[1], page)
 
+    def test_bundle_reuse_rechecks_the_advisory_and_installed_reverse_requirement(self):
+        def publish(package, version, requirements=()):
+            result = self.mutate("/releases", {"day": 0, "ecosystem": "heron", "package": package,
+                                 "version": version, "requires": list(requirements)}, "feed")
+            self.assertEqual(result[0], 201)
+
+        for version in ("1", "1.5", "2", "3"):
+            publish("lib", version)
+        publish("client", "1", [{"package": "lib", "range": {"introduced": None, "fixed": None}}])
+        publish("client", "2", [{"package": "lib", "range": {"introduced": None, "fixed": "2"}}])
+        status, _ = self.mutate("/yanks", {"day": 0, "ecosystem": "heron", "package": "lib",
+                                "version": "1.5.0"}, "feed")
+        self.assertEqual(status, 200)
+        for name, lower, upper in (("early", None, "1.5"), ("later", "1.5", "3")):
+            status, _ = self.mutate("/advisories", {"advisory_id": name, "day": 0, "ecosystem": "heron",
+                                    "package": "lib", "ranges": [{"introduced": lower, "fixed": upper}],
+                                    "severity": 90, "likelihood": 0}, "feed")
+            self.assertEqual(status, 201)
+        self.mutate("/deployments/b/changes", {"day": 0, "windows": [0]}, "ops")
+        for deployment, library, client in (("a", "1", "1"), ("A", "1.5", "1"), ("b", "1", "2")):
+            status, _ = self.mutate(f"/deployments/{deployment}/scans", {"day": 0, "packages": [
+                {"ecosystem": "heron", "package": "lib", "version": library},
+                {"ecosystem": "heron", "package": "client", "version": client},
+            ]}, "scanner")
+            self.assertEqual(status, 200)
+
+        status, body = self.mutate("/plans", {"day": 0, "slots": 2}, "ops")
+        self.assertEqual(status, 201)
+        self.assertEqual(body["plan"]["upgrades"], [
+            {"deployment_id": "a", "ecosystem": "heron", "package": "lib", "version": "2"},
+            {"deployment_id": "A", "ecosystem": "heron", "package": "lib", "version": "3"},
+        ])
+
     def test_stage2_migration_preserves_exact_responses_and_history_floor(self):
         previous_root = Path(os.environ.get("EXPOSURE_STAGE2_ROOT", TEST_DIRECTORY.parent / "stage-2" / "service"))
         if not (previous_root / "server.py").is_file():
