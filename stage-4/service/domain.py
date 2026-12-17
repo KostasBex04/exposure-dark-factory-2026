@@ -5,6 +5,7 @@ from heapq import merge
 
 from dependencies import Requirement, in_range, range_bounds, top_level_paths
 from ecosystems import package_fields, package_key, version_key
+from historical_summary import CoverageHistory, summarize_package
 from planning import Coverage, make_plan, set_bits, validate_saved_plan
 from validation import error
 
@@ -17,7 +18,6 @@ class Exposure:
 
 @dataclass
 class SummaryGroup:
-    representative: "Deployment"
     size: int = 0
     criticality: int = 0
     accepted_counts: dict = field(default_factory=dict)
@@ -235,6 +235,7 @@ class State:
         self.advisories_by_package = defaultdict(list)
         self.advisory_moments_by_day = defaultdict(list)
         self.historical_boundaries = defaultdict(set)
+        self.summary_coverage = OrderedDict()
         self.deployments_by_package = defaultdict(set)
         self.catalogs = {}
         self.planned_days = set()
@@ -434,6 +435,7 @@ class State:
     def record_advisory_revision(self, advisory, day):
         advisory.record_revision(day, self.sequence)
         self.advisory_moments_by_day[advisory.package, day].append(self.sequence)
+        self.summary_coverage.clear()
         self.historical_boundaries[advisory.package].update(
             bound for interval in advisory.ranges for bound in interval if bound is not None
         )
@@ -588,18 +590,6 @@ class State:
                 })
         return {"exposures": result, "has_more": False}
 
-    def historical_openings(self, deployment, package, day, cutoff, correction):
-        windows, openings = {}, {}
-        for advisory in self.advisories_by_package[package]:
-            if advisory.published_day > day:
-                continue
-            advisory_id = advisory.advisory_id
-            if correction is None:
-                opened = opened_at(deployment.exposure_history.get(advisory_id, ()), day)
-            else:
-                opened = corrected_opening(deployment, advisory, correction, day, cutoff, windows, openings)
-            yield advisory_id, opened
-
     def installed_package_histories(self, deployment, day, cutoff, boundaries, version_buckets):
         scans = deployment.scans
         index = bisect_right(scans, day, key=lambda scan: scan[0][0]) - 1
@@ -635,17 +625,9 @@ class State:
                     history.append(observation)
         return inventories
 
-    def summary_groups(self, day, cutoff):
-        if day == self.day:
-            for deployment in self.deployments.values():
-                group = SummaryGroup(deployment)
-                group.add(deployment.criticality, deployment.active_acceptances(day))
-                yield None, group
-            return
-
-        boundaries = {package: sorted(bounds) for package, bounds in self.historical_boundaries.items()}
+    def summary_groups(self, day, cutoff, boundaries):
         version_buckets = {}
-        groups = {}
+        groups = defaultdict(dict)
         for deployment in self.deployments.values():
             histories = self.installed_package_histories(deployment, day, cutoff, boundaries, version_buckets)
             accepted = defaultdict(list)
@@ -653,46 +635,65 @@ class State:
                 accepted[self.advisories[advisory_id].package].append(advisory_id)
             criticality = value_at(deployment.snapshots, day)[0]
             for package, history in histories.items():
-                signature = (package, tuple(history))
-                if signature not in groups:
-                    groups[signature] = SummaryGroup(deployment)
-                groups[signature].add(criticality, accepted.get(package, ()))
-        for (package, _), group in groups.items():
-            yield package, group
+                signature = tuple(history)
+                package_groups = groups[package]
+                if signature not in package_groups:
+                    package_groups[signature] = SummaryGroup()
+                package_groups[signature].add(criticality, accepted.get(package, ()))
+        return groups
+
+    def package_coverage_history(self, package, advisories, boundaries, groups):
+        phases = defaultdict(set)
+        buckets = set()
+        for history in groups:
+            for day, phase, bucket in history:
+                buckets.add(bucket)
+                if 0 < phase < len(self.advisory_moments_by_day.get((package, day), ())):
+                    phases[day].add(phase)
+        ordered_buckets = tuple(sorted(buckets))
+        ordered_phases = {day: tuple(sorted(values)) for day, values in sorted(phases.items())}
+        key = package, ordered_buckets, tuple(ordered_phases.items())
+        cached = self.summary_coverage.get(key)
+        if cached is not None:
+            self.summary_coverage.move_to_end(key)
+            return cached
+        coverage = CoverageHistory(advisories, boundaries, ordered_buckets, ordered_phases)
+        if coverage.frame_count <= 20000:
+            self.summary_coverage[key] = coverage
+            if len(self.summary_coverage) > 16:
+                self.summary_coverage.popitem(last=False)
+        return coverage
 
     def compute_summary(self, day, cutoff=None):
-        historical = day < self.day
+        if day < self.day:
+            boundaries = {package: sorted(bounds) for package, bounds in self.historical_boundaries.items()}
+            count = late = exploited = risk = 0
+            for package, groups in self.summary_groups(day, cutoff, boundaries).items():
+                advisories = self.advisories_by_package[package]
+                coverage = self.package_coverage_history(package, advisories, boundaries[package], groups)
+                opened, overdue, flagged, weight = summarize_package(advisories, coverage, groups.items(), day, cutoff)
+                count += opened
+                late += overdue
+                exploited += flagged
+                risk += weight
+            return {"day": day, "open_exposures": count, "overdue": late,
+                    "exploited_open": exploited, "risk": risk}
+
         count = late = exploited = risk = 0
         terms = {}
-        corrections = {}
-        for package, group in self.summary_groups(day, cutoff):
-            deployment = group.representative
-            if historical:
-                deployment_id = deployment.deployment_id
-                if deployment_id not in corrections:
-                    corrections[deployment_id] = self.corrected_packages(deployment, day, cutoff)
-                exposures = self.historical_openings(deployment, package, day, cutoff,
-                                                     corrections[deployment_id].get(package))
-            else:
-                exposures = ((advisory_id, exposure.opened_day) for advisory_id, exposure in deployment.exposures.items())
-            for advisory_id, opened in exposures:
-                if opened is None:
-                    continue
+        for deployment in self.deployments.values():
+            for advisory_id, exposure in deployment.exposures.items():
                 if advisory_id not in terms:
                     advisory = self.advisories[advisory_id]
-                    severity, grace = (advisory.terms_at(day) if historical and advisory.amended_day is not None
-                                       else (advisory.severity, advisory.grace))
-                    is_exploited = advisory.exploited_at(day, cutoff)
-                    terms[advisory_id] = (severity * (10 if is_exploited else 1), grace, is_exploited)
-                base_weight, grace, is_exploited = terms[advisory_id]
-                count += group.size
-                if is_exploited:
-                    exploited += group.size
-                overdue = day > opened + grace
-                if overdue:
-                    late += group.size - group.accepted_counts.get(advisory_id, 0)
-                criticality = group.criticality - group.accepted_criticality.get(advisory_id, 0)
-                risk += criticality * base_weight * (5 if overdue else 1)
+                    terms[advisory_id] = advisory.base_weight(day), advisory.exploited_at(day)
+                base_weight, is_exploited = terms[advisory_id]
+                count += 1
+                exploited += is_exploited
+                if deployment.acceptances and deployment.accepted_until(advisory_id, day) is not None:
+                    continue
+                overdue = day > exposure.fix_by
+                late += overdue
+                risk += deployment.criticality * base_weight * (5 if overdue else 1)
         return {"day": day, "open_exposures": count, "overdue": late,
                 "exploited_open": exploited, "risk": risk}
 

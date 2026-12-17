@@ -221,6 +221,23 @@ class Stage4(unittest.TestCase):
         self.assertEqual(self.get("/summary?as_of=10"), {**remembered, "risk": 3700, "overdue": 2})
         self.assertEqual(self.get("/summary?as_of=10&known=10"), remembered)
 
+    def test_summary_tracks_intermediate_closures_between_scans(self):
+        self.setup_package()
+        self.advisory(severity=95, fixed="3.0.0")
+        for deployment, version in (("A", "1.0.0"), ("a", "1.0.0"), ("b", "2.0.0")):
+            self.scan(0, version, deployment)
+        self.scan(5, "2.0.0", "A")
+        amendment = "/advisories/adv/amendments"
+        self.post(amendment, {"day": 5, "ranges": [{"introduced": "2.0.0", "fixed": "3.0.0"}]}, "feed", 200)
+        self.post(amendment, {"day": 5, "ranges": self.bounds("3.0.0")}, "feed", 200)
+        self.post("/plans", {"day": 11, "slots": 0}, "ops", 201)
+        expected = {"day": 8, "open_exposures": 3, "overdue": 2, "exploited_open": 0,
+                    "risk": (3 * 5 + 5 + 1 * 5) * 95}
+        self.assertEqual(self.get("/summary?as_of=8"), expected)
+        self.assertEqual(self.get("/summary?as_of=8&known=10"), expected)
+        self.assertEqual({row["deployment_id"]: row["opened_day"] for row in self.rows("?as_of=8")},
+                         {"A": 0, "a": 5, "b": 0})
+
     def test_acceptance_overlap_expiry_and_rule4_for_plain_and_grouped(self):
         for ecosystem in ("plain", "wren"):
             with self.subTest(ecosystem=ecosystem):
