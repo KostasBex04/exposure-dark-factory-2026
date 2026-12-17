@@ -1,8 +1,10 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from pathlib import Path
 from secrets import token_bytes
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 
 from test_stage3 import FIXTURE, Service, send
@@ -141,6 +143,59 @@ class Stage4(unittest.TestCase):
         remembered = self.rows("?as_of=5&known=5")[0]
         self.assertEqual((remembered["opened_day"], remembered["fix_by"]), (5, 12))
         self.assertEqual(self.get("/summary?as_of=5&known=5")["open_exposures"], 1)
+
+    def test_summary_shares_equivalent_histories_with_separate_risk_and_order(self):
+        self.setup_package()
+        self.post("/releases", {"package": "p", "version": "2.1.0", "day": 0}, "feed", 201)
+        self.advisory(severity=95, fixed="3.0.0")
+        for deployment in ("A", "a", "b"):
+            self.scan(1, "1.0.0", deployment)
+        self.scan(5, "2.0.0", "A")
+        self.scan(5, "2.1.0", "b")
+        self.post("/advisories/adv/amendments",
+                  {"day": 5, "ranges": [{"introduced": "2.0.0", "fixed": "3.0.0"}]}, "feed", 200)
+        self.scan(5, "2.0.0", "a")
+        self.post("/acceptances", {"day": 5, "until": 9, "deployment_id": "b", "advisory_id": "adv"},
+                  "team-a", 201)
+        self.post("/plans", {"day": 11, "slots": 0}, "ops", 201)
+
+        through_acceptance = {"day": 9, "open_exposures": 3, "overdue": 1, "exploited_open": 0,
+                              "risk": (3 * 5 + 5) * 95}
+        self.assertEqual(self.get("/summary?as_of=9"), through_acceptance)
+        self.assertEqual(self.get("/summary?as_of=10"), {**through_acceptance, "day": 10, "overdue": 2,
+                                                         "risk": (3 * 5 + 5 + 1 * 5) * 95})
+        query = "/summary?as_of=9"
+
+        def race_summary(action, expected_status):
+            before = self.send("GET", query, token="ops")
+            gate = Barrier(8)
+
+            def read():
+                gate.wait()
+                return self.send("GET", query, token="ops")
+
+            with ThreadPoolExecutor(max_workers=7) as clients:
+                reads = [clients.submit(read) for _ in range(7)]
+                gate.wait()
+                action()
+                after = self.send("GET", query, token="ops")
+                self.assertEqual(after[0], expected_status)
+                for response in reads:
+                    self.assertIn(response.result(), (before, after))
+            return after[1]
+
+        corrected = {**through_acceptance, "open_exposures": 2}
+        self.assertEqual(race_summary(lambda: self.scan(6, None, "b"), 200), corrected)
+        self.assertEqual(self.get("/summary?as_of=9&known=10"), through_acceptance)
+        snapshot = self.send("GET", "/_test/export")[1]
+        race_summary(lambda: self.assertEqual(self.send("POST", "/_test/reset", FIXTURE), (204, None)), 422)
+        self.assertEqual(race_summary(
+            lambda: self.assertEqual(self.send("POST", "/_test/import", snapshot), (204, None)), 200
+        ), corrected)
+        self.service.stop()
+        self.service.start()
+        self.assertEqual(self.get(query), corrected)
+        self.assertEqual(self.get("/summary?as_of=9&known=10"), through_acceptance)
 
     def test_acceptance_overlap_expiry_and_rule4_for_plain_and_grouped(self):
         for ecosystem in ("plain", "wren"):
