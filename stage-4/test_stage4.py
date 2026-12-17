@@ -197,6 +197,30 @@ class Stage4(unittest.TestCase):
         self.assertEqual(self.get(query), corrected)
         self.assertEqual(self.get("/summary?as_of=9&known=10"), through_acceptance)
 
+    def test_summary_keeps_each_packages_opening_after_late_scans(self):
+        self.setup_package()
+        self.post("/releases", {"package": "q", "version": "1.0.0", "day": 0}, "feed", 201)
+        self.advisory(severity=95)
+        self.post("/advisories", {"advisory_id": "archive", "package": "q", "ranges": self.bounds(None),
+                                 "severity": 90, "likelihood": 0, "day": 0}, "feed", 201)
+        p = {"package": "p", "version": "1.0.0"}
+        q = {"package": "q", "version": "1.0.0"}
+
+        def scan(deployment, day, packages):
+            self.post(f"/deployments/{deployment}/scans", {"day": day, "packages": packages}, "scanner", 200)
+
+        scan("A", 1, [p, q])
+        scan("a", 1, [p])
+        scan("a", 3, [p, q])
+        self.post("/plans", {"day": 11, "slots": 0}, "ops", 201)
+        remembered = {"day": 10, "open_exposures": 4, "overdue": 3, "exploited_open": 0, "risk": 5600}
+        self.assertEqual(self.get("/summary?as_of=10"), remembered)
+        scan("a", 2, [q])
+        self.assertEqual(self.get("/summary?as_of=10"), {**remembered, "risk": 5500})
+        scan("a", 2, [])
+        self.assertEqual(self.get("/summary?as_of=10"), {**remembered, "risk": 3700, "overdue": 2})
+        self.assertEqual(self.get("/summary?as_of=10&known=10"), remembered)
+
     def test_acceptance_overlap_expiry_and_rule4_for_plain_and_grouped(self):
         for ecosystem in ("plain", "wren"):
             with self.subTest(ecosystem=ecosystem):

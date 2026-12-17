@@ -23,13 +23,12 @@ class SummaryGroup:
     accepted_counts: dict = field(default_factory=dict)
     accepted_criticality: dict = field(default_factory=dict)
 
-    def add(self, deployment, criticality, day):
+    def add(self, criticality, accepted):
         self.size += 1
         self.criticality += criticality
-        for advisory_id in deployment.acceptances:
-            if deployment.accepted_until(advisory_id, day) is not None:
-                self.accepted_counts[advisory_id] = self.accepted_counts.get(advisory_id, 0) + 1
-                self.accepted_criticality[advisory_id] = self.accepted_criticality.get(advisory_id, 0) + criticality
+        for advisory_id in accepted:
+            self.accepted_counts[advisory_id] = self.accepted_counts.get(advisory_id, 0) + 1
+            self.accepted_criticality[advisory_id] = self.accepted_criticality.get(advisory_id, 0) + criticality
 
 
 def grace_period(severity):
@@ -151,6 +150,10 @@ class Deployment:
     def accepted_until(self, advisory_id, day):
         until = value_at(self.acceptances.get(advisory_id, ()), day)
         return until if until is not None and until >= day else None
+
+    def active_acceptances(self, day):
+        return (advisory_id for advisory_id in self.acceptances
+                if self.accepted_until(advisory_id, day) is not None)
 
     def accept(self, advisory_id, day, until):
         timeline = self.acceptances.setdefault(advisory_id, [])
@@ -430,7 +433,7 @@ class State:
 
     def record_advisory_revision(self, advisory, day):
         advisory.record_revision(day, self.sequence)
-        self.advisory_moments_by_day[day].append(self.sequence)
+        self.advisory_moments_by_day[advisory.package, day].append(self.sequence)
         self.historical_boundaries[advisory.package].update(
             bound for interval in advisory.ranges for bound in interval if bound is not None
         )
@@ -516,7 +519,7 @@ class State:
                 else:
                     deployment.exposures[advisory_id] = Exposure(opened, opened + advisory.grace)
 
-    def corrected_advisories(self, deployment, day, cutoff):
+    def corrected_packages(self, deployment, day, cutoff):
         # Only reports received out of day order can be missing from the
         # knowledge prefix while still affecting the requested effective day.
         if cutoff is None:
@@ -528,7 +531,11 @@ class State:
             if scan_day <= day:
                 for package in changed:
                     packages[package] = min(scan_day, packages.get(package, scan_day))
-        return {advisory.advisory_id: start for package, start in packages.items()
+        return packages
+
+    def corrected_advisories(self, deployment, day, cutoff):
+        return {advisory.advisory_id: start
+                for package, start in self.corrected_packages(deployment, day, cutoff).items()
                 for advisory in self.advisories_by_package.get(package, ()) if advisory.published_day <= day}
 
     def exposures(self, caller, only, after, limit, ecosystem, day, cutoff=None):
@@ -581,69 +588,91 @@ class State:
                 })
         return {"exposures": result, "has_more": False}
 
-    def historical_openings(self, deployment, day, cutoff):
-        corrected = self.corrected_advisories(deployment, day, cutoff)
-        for advisory_id, timeline in deployment.exposure_history.items():
-            if advisory_id not in corrected:
-                yield advisory_id, opened_at(timeline, day)
-        if corrected:
-            windows, openings = {}, {}
-            for advisory_id, start in corrected.items():
-                advisory = self.advisories[advisory_id]
-                yield advisory_id, corrected_opening(deployment, advisory, start, day, cutoff, windows, openings)
+    def historical_openings(self, deployment, package, day, cutoff, correction):
+        windows, openings = {}, {}
+        for advisory in self.advisories_by_package[package]:
+            if advisory.published_day > day:
+                continue
+            advisory_id = advisory.advisory_id
+            if correction is None:
+                opened = opened_at(deployment.exposure_history.get(advisory_id, ()), day)
+            else:
+                opened = corrected_opening(deployment, advisory, correction, day, cutoff, windows, openings)
+            yield advisory_id, opened
+
+    def installed_package_histories(self, deployment, day, cutoff, boundaries, version_buckets):
+        scans = deployment.scans
+        index = bisect_right(scans, day, key=lambda scan: scan[0][0]) - 1
+        while index >= 0 and cutoff is not None and scans[index][0][1] >= cutoff:
+            index -= 1
+        if index < 0:
+            return {}
+
+        # A missing package closes all of its exposures. Only the installed
+        # stretch matters, and another package's scans cannot change its risk.
+        inventories = {package: [] for package in scans[index][1] if package in boundaries}
+        active = inventories.copy()
+        while index >= 0 and active:
+            (scan_day, sequence), packages = scans[index]
+            index -= 1
+            if cutoff is not None and sequence >= cutoff:
+                continue
+            for package in active.keys() - packages.keys():
+                del active[package]
+            for package, history in active.items():
+                text = packages[package]
+                key = (package, text)
+                if key not in version_buckets:
+                    # Every historical range agrees on versions between the same boundaries.
+                    version_buckets[key] = bisect_right(boundaries[package], version_key(package[0], text))
+                bucket = version_buckets[key]
+                # Preserve the order relative to any same-day revision for this package.
+                position = bisect_right(self.advisory_moments_by_day.get((package, scan_day), ()), sequence)
+                observation = (scan_day, position, bucket)
+                if history and history[-1][2] == bucket:
+                    history[-1] = observation
+                else:
+                    history.append(observation)
+        return inventories
 
     def summary_groups(self, day, cutoff):
         if day == self.day:
             for deployment in self.deployments.values():
                 group = SummaryGroup(deployment)
-                group.add(deployment, deployment.criticality, day)
-                yield group
+                group.add(deployment.criticality, deployment.active_acceptances(day))
+                yield None, group
             return
 
         boundaries = {package: sorted(bounds) for package, bounds in self.historical_boundaries.items()}
         version_buckets = {}
         groups = {}
         for deployment in self.deployments.values():
-            history = []
-            previous = ()
-            for (scan_day, sequence), packages in deployment.scans:
-                if scan_day > day:
-                    break
-                if cutoff is not None and sequence >= cutoff:
-                    continue
-                targets = []
-                for package, text in packages.items():
-                    if package not in boundaries:
-                        continue
-                    key = (package, text)
-                    if key not in version_buckets:
-                        # Every historical range agrees on versions between the same boundaries.
-                        version_buckets[key] = bisect_right(boundaries[package], version_key(package[0], text))
-                    targets.append((package, version_buckets[key]))
-                inventory = tuple(sorted(targets))
-                if inventory != previous:
-                    # Preserve the order relative to any same-day advisory change,
-                    # without treating every deployment's receipt sequence as distinct.
-                    position = bisect_right(self.advisory_moments_by_day.get(scan_day, ()), sequence)
-                    history.append((scan_day, position, inventory))
-                    previous = inventory
-            if not history:
-                continue
-            signature = tuple(history)
-            if signature not in groups:
-                groups[signature] = SummaryGroup(deployment)
+            histories = self.installed_package_histories(deployment, day, cutoff, boundaries, version_buckets)
+            accepted = defaultdict(list)
+            for advisory_id in deployment.active_acceptances(day):
+                accepted[self.advisories[advisory_id].package].append(advisory_id)
             criticality = value_at(deployment.snapshots, day)[0]
-            groups[signature].add(deployment, criticality, day)
-        yield from groups.values()
+            for package, history in histories.items():
+                signature = (package, tuple(history))
+                if signature not in groups:
+                    groups[signature] = SummaryGroup(deployment)
+                groups[signature].add(criticality, accepted.get(package, ()))
+        for (package, _), group in groups.items():
+            yield package, group
 
     def compute_summary(self, day, cutoff=None):
         historical = day < self.day
         count = late = exploited = risk = 0
         terms = {}
-        for group in self.summary_groups(day, cutoff):
+        corrections = {}
+        for package, group in self.summary_groups(day, cutoff):
             deployment = group.representative
             if historical:
-                exposures = self.historical_openings(deployment, day, cutoff)
+                deployment_id = deployment.deployment_id
+                if deployment_id not in corrections:
+                    corrections[deployment_id] = self.corrected_packages(deployment, day, cutoff)
+                exposures = self.historical_openings(deployment, package, day, cutoff,
+                                                     corrections[deployment_id].get(package))
             else:
                 exposures = ((advisory_id, exposure.opened_day) for advisory_id, exposure in deployment.exposures.items())
             for advisory_id, opened in exposures:
