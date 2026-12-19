@@ -1,0 +1,294 @@
+Fixture .git/exposure-stage4-distinct-affected-07eb67c.py
+docker run -d --name exposure-s4-history-5391dad4 --network none --cpus=2 --memory=3g -e PORT=18084 exposure-stage-4-distinct-affected
+bdd92b65ae1385ba506a1cb6908338f23fc99da565f9b5ee8b0b57aaacdef3ea
+docker cp stage-4/test_stage3.py exposure-s4-history-5391dad4:/tmp/test_stage3.py
+docker cp .git/exposure-stage4-distinct-affected-07eb67c.py exposure-s4-history-5391dad4:/tmp/reproducer.py
+docker exec exposure-s4-history-5391dad4 python -B /tmp/reproducer.py
+300 distinct affected-package versions, 600 distinct amendment thresholds, 135150 open and overdue pairs, and three simultaneous cold queries. Expected risk 192588750.
+Concurrent cold read /summary?as_of=23&known=27: 0.046s (limit 1.000s).
+Concurrent cold read /summary?as_of=24&known=27: 0.055s (limit 1.000s).
+Concurrent cold read /summary?as_of=25&known=27: 0.048s (limit 1.000s).
+docker rm -f exposure-s4-history-5391dad4
+exposure-s4-history-5391dad4
+Driver exit 0
+Fixture [local home]/AppData\Local\Temp\exposure-stage4-distinct-affected-evidence\verify-50-distinct-affected.py
+docker run -d --name exposure-s4-history-513df96c --network none --cpus=2 --memory=3g -e PORT=18084 exposure-stage-4-distinct-affected
+a873e1e74f5ca7a28b0a135a1893cba807c24bb5315b3596efc29ad5ed6493ae
+docker cp stage-4/test_stage3.py exposure-s4-history-513df96c:/tmp/test_stage3.py
+docker cp [local home]/AppData\Local\Temp\exposure-stage4-distinct-affected-evidence\verify-50-distinct-affected.py exposure-s4-history-513df96c:/tmp/reproducer.py
+docker exec exposure-s4-history-513df96c python -B /tmp/reproducer.py
+50 distinct cold requests across five known cutoffs, with 300 distinct affected inventories. Days include pre-amendment risk, overdue transitions and late correction/reopening.
+Concurrent cold read /summary?as_of=12&known=24: 0.290s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=24: 0.355s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=24: 0.094s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=24: 0.456s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=24: 0.327s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=24: 0.160s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=24: 0.311s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=24: 0.176s (limit 1.000s).
+Concurrent cold read /summary?as_of=23&known=24: 0.140s (limit 1.000s).
+Concurrent cold read /summary?as_of=24&known=24: 0.425s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=25: 0.350s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=25: 0.194s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=25: 0.219s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=25: 0.101s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=25: 0.295s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=25: 0.402s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=25: 0.562s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=25: 0.326s (limit 1.000s).
+Concurrent cold read /summary?as_of=24&known=25: 0.209s (limit 1.000s).
+Concurrent cold read /summary?as_of=25&known=25: 0.330s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=26: 0.241s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=26: 0.163s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=26: 0.278s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=26: 0.257s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=26: 0.377s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=26: 0.369s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=26: 0.247s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=26: 0.222s (limit 1.000s).
+Concurrent cold read /summary?as_of=25&known=26: 0.391s (limit 1.000s).
+Concurrent cold read /summary?as_of=26&known=26: 0.348s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=27: 0.339s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=27: 0.446s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=27: 0.265s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=27: 0.327s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=27: 0.437s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=27: 0.317s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=27: 0.278s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=27: 0.415s (limit 1.000s).
+Concurrent cold read /summary?as_of=26&known=27: 0.343s (limit 1.000s).
+Concurrent cold read /summary?as_of=27&known=27: 0.396s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=28: 0.519s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=28: 0.409s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=28: 0.388s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=28: 0.405s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=28: 0.560s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=28: 0.516s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=28: 0.418s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=28: 0.349s (limit 1.000s).
+Concurrent cold read /summary?as_of=27&known=28: 0.442s (limit 1.000s).
+Concurrent cold read /summary?as_of=28&known=28: 0.540s (limit 1.000s).
+docker rm -f exposure-s4-history-513df96c
+exposure-s4-history-513df96c
+Driver exit 0
+Fixture .git/exposure-stage4-varied-history-1b0d16e.py
+docker run -d --name exposure-s4-history-0fefabd8 --network none --cpus=2 --memory=3g -e PORT=18084 exposure-stage-4-distinct-affected
+28fb0705f259eb27d5a07e292662ab1e0397e6a0841397c5042902f6ec58df2d
+docker cp stage-4/test_stage3.py exposure-s4-history-0fefabd8:/tmp/test_stage3.py
+docker cp .git/exposure-stage4-varied-history-1b0d16e.py exposure-s4-history-0fefabd8:/tmp/reproducer.py
+docker exec exposure-s4-history-0fefabd8 python -B /tmp/reproducer.py
+300 distinct earlier inventory histories, 179700 active pairs, 599 amended advisories, three simultaneous fresh reads.
+Concurrent cold read /summary?as_of=23&known=27: 0.040s (limit 1.000s).
+Concurrent cold read /summary?as_of=24&known=27: 0.035s (limit 1.000s).
+Concurrent cold read /summary?as_of=25&known=27: 0.041s (limit 1.000s).
+docker rm -f exposure-s4-history-0fefabd8
+exposure-s4-history-0fefabd8
+Driver exit 0
+Fixture .git/exposure-stage4-cold-reads-6133cc9.py
+docker run -d --name exposure-s4-history-bdeaf6f7 --network none --cpus=2 --memory=3g -e PORT=18084 exposure-stage-4-distinct-affected
+757e23ae34a2c8d926d2e5dfb53e3c9cad49764b5b658b5094096fb086772644
+docker cp stage-4/test_stage3.py exposure-s4-history-bdeaf6f7:/tmp/test_stage3.py
+docker cp .git/exposure-stage4-cold-reads-6133cc9.py exposure-s4-history-bdeaf6f7:/tmp/reproducer.py
+docker exec exposure-s4-history-bdeaf6f7 python -B /tmp/reproducer.py
+Each advisory amended on day 8 to a distinct affected range.
+Late scan fixture: 300 deployments, two releases, 600 advisories, 180,000 active pairs. 300 corrected scans dated exactly 14 days late; slowest 0.182s.
+/summary?as_of=12: 0.027s, 0 open, 0 overdue.
+Single-read limit met: True
+/summary?as_of=12&known=17: 0.009s, 180,000 open, 180,000 overdue.
+Single-read limit met: True
+/summary?as_of=17: 0.005s, 180,000 open, 0 overdue.
+Single-read limit met: True
+/summary?as_of=17&known=17: 0.006s, 180,000 open, 180,000 overdue.
+Single-read limit met: True
+/exposures?as_of=17, 500 rows: 0.007s.
+Single-read limit met: True
+/exposures?as_of=17&known=17, 500 rows: 0.009s.
+Single-read limit met: True
+Concurrent cold read /summary?as_of=13&known=17: 0.015s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=17: 0.015s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=17: 0.005s (limit 1.000s).
+docker rm -f exposure-s4-history-bdeaf6f7
+exposure-s4-history-bdeaf6f7
+Driver exit 0
+Fixture [local home]/AppData\Local\Temp\exposure-stage4-varied-history-evidence\verify-50-varied-history.py
+docker run -d --name exposure-s4-history-6f7a3ed5 --network none --cpus=2 --memory=3g -e PORT=18084 exposure-stage-4-distinct-affected
+5bb353c5339ffa61f097d2e4ed78c565897785d91543cec2913fd6239b001948
+docker cp stage-4/test_stage3.py exposure-s4-history-6f7a3ed5:/tmp/test_stage3.py
+docker cp [local home]/AppData\Local\Temp\exposure-stage4-varied-history-evidence\verify-50-varied-history.py exposure-s4-history-6f7a3ed5:/tmp/reproducer.py
+docker exec exposure-s4-history-6f7a3ed5 python -B /tmp/reproducer.py
+50 distinct cold reads. Package q remains installed across unequal earlier histories. Earlier p histories end before day 13, and the known cutoff selects the late correction.
+Concurrent cold read /summary?as_of=13&known=24: 0.246s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=24: 0.192s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=24: 0.051s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=24: 0.200s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=24: 0.261s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=24: 0.236s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=24: 0.141s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=24: 0.172s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=24: 0.106s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=24: 0.169s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=25: 0.277s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=25: 0.114s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=25: 0.206s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=25: 0.062s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=25: 0.113s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=25: 0.236s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=25: 0.233s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=25: 0.268s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=25: 0.156s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=25: 0.149s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=26: 0.104s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=26: 0.177s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=26: 0.174s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=26: 0.079s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=26: 0.277s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=26: 0.066s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=26: 0.251s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=26: 0.236s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=26: 0.078s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=26: 0.277s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=27: 0.257s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=27: 0.084s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=27: 0.156s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=27: 0.225s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=27: 0.257s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=27: 0.155s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=27: 0.078s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=27: 0.189s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=27: 0.163s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=27: 0.228s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=28: 0.115s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=28: 0.128s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=28: 0.229s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=28: 0.164s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=28: 0.255s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=28: 0.201s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=28: 0.258s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=28: 0.219s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=28: 0.191s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=28: 0.136s (limit 1.000s).
+docker rm -f exposure-s4-history-6f7a3ed5
+exposure-s4-history-6f7a3ed5
+Driver exit 0
+Fixture [local home]/AppData\Local\Temp\exposure-stage4-history-repair-evidence\verify-50-cold.py
+docker run -d --name exposure-s4-history-fa6af198 --network none --cpus=2 --memory=3g -e PORT=18084 exposure-stage-4-distinct-affected
+e53094c9b4c0a4696a60c2bdf44edc251d98ed979a67764e746c0f6b04fa3f37
+docker cp stage-4/test_stage3.py exposure-s4-history-fa6af198:/tmp/test_stage3.py
+docker cp [local home]/AppData\Local\Temp\exposure-stage4-history-repair-evidence\verify-50-cold.py exposure-s4-history-fa6af198:/tmp/reproducer.py
+docker exec exposure-s4-history-fa6af198 python -B /tmp/reproducer.py
+Each advisory amended on day 8 to a distinct affected range.
+Late scan fixture: 300 deployments, three releases, 600 advisories, 180,000 active pairs. 300 corrected scans dated exactly 14 days late; slowest 0.097s.
+50 simultaneous distinct cold historical queries, five known cutoffs, two equivalent vulnerable versions.
+Concurrent cold read /summary?as_of=4&known=18: 0.143s (limit 1.000s).
+Concurrent cold read /summary?as_of=5&known=18: 0.101s (limit 1.000s).
+Concurrent cold read /summary?as_of=6&known=18: 0.201s (limit 1.000s).
+Concurrent cold read /summary?as_of=7&known=18: 0.142s (limit 1.000s).
+Concurrent cold read /summary?as_of=8&known=18: 0.266s (limit 1.000s).
+Concurrent cold read /summary?as_of=9&known=18: 0.233s (limit 1.000s).
+Concurrent cold read /summary?as_of=10&known=18: 0.364s (limit 1.000s).
+Concurrent cold read /summary?as_of=11&known=18: 0.378s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=18: 0.183s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=18: 0.274s (limit 1.000s).
+Concurrent cold read /summary?as_of=4&known=17: 0.099s (limit 1.000s).
+Concurrent cold read /summary?as_of=5&known=17: 0.375s (limit 1.000s).
+Concurrent cold read /summary?as_of=6&known=17: 0.131s (limit 1.000s).
+Concurrent cold read /summary?as_of=7&known=17: 0.104s (limit 1.000s).
+Concurrent cold read /summary?as_of=8&known=17: 0.126s (limit 1.000s).
+Concurrent cold read /summary?as_of=9&known=17: 0.158s (limit 1.000s).
+Concurrent cold read /summary?as_of=10&known=17: 0.203s (limit 1.000s).
+Concurrent cold read /summary?as_of=11&known=17: 0.192s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=17: 0.345s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=17: 0.341s (limit 1.000s).
+Concurrent cold read /summary?as_of=4&known=16: 0.154s (limit 1.000s).
+Concurrent cold read /summary?as_of=5&known=16: 0.206s (limit 1.000s).
+Concurrent cold read /summary?as_of=6&known=16: 0.407s (limit 1.000s).
+Concurrent cold read /summary?as_of=7&known=16: 0.381s (limit 1.000s).
+Concurrent cold read /summary?as_of=8&known=16: 0.186s (limit 1.000s).
+Concurrent cold read /summary?as_of=9&known=16: 0.226s (limit 1.000s).
+Concurrent cold read /summary?as_of=10&known=16: 0.371s (limit 1.000s).
+Concurrent cold read /summary?as_of=11&known=16: 0.396s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=16: 0.347s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=16: 0.388s (limit 1.000s).
+Concurrent cold read /summary?as_of=4&known=15: 0.155s (limit 1.000s).
+Concurrent cold read /summary?as_of=5&known=15: 0.289s (limit 1.000s).
+Concurrent cold read /summary?as_of=6&known=15: 0.216s (limit 1.000s).
+Concurrent cold read /summary?as_of=7&known=15: 0.231s (limit 1.000s).
+Concurrent cold read /summary?as_of=8&known=15: 0.283s (limit 1.000s).
+Concurrent cold read /summary?as_of=9&known=15: 0.314s (limit 1.000s).
+Concurrent cold read /summary?as_of=10&known=15: 0.383s (limit 1.000s).
+Concurrent cold read /summary?as_of=11&known=15: 0.292s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=15: 0.336s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=15: 0.253s (limit 1.000s).
+Concurrent cold read /summary?as_of=4&known=14: 0.231s (limit 1.000s).
+Concurrent cold read /summary?as_of=5&known=14: 0.373s (limit 1.000s).
+Concurrent cold read /summary?as_of=6&known=14: 0.392s (limit 1.000s).
+Concurrent cold read /summary?as_of=7&known=14: 0.303s (limit 1.000s).
+Concurrent cold read /summary?as_of=8&known=14: 0.397s (limit 1.000s).
+Concurrent cold read /summary?as_of=9&known=14: 0.305s (limit 1.000s).
+Concurrent cold read /summary?as_of=10&known=14: 0.317s (limit 1.000s).
+Concurrent cold read /summary?as_of=11&known=14: 0.395s (limit 1.000s).
+Concurrent cold read /summary?as_of=12&known=14: 0.357s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=14: 0.309s (limit 1.000s).
+docker rm -f exposure-s4-history-fa6af198
+exposure-s4-history-fa6af198
+Driver exit 0
+Fixture [local home]/AppData\Local\Temp\exposure-stage4-varied-history-evidence\verify-50-affected-histories.py
+docker run -d --name exposure-s4-history-2211b7f9 --network none --cpus=2 --memory=3g -e PORT=18084 exposure-stage-4-distinct-affected
+b8ee7bb8100bbdcda7c61bc67c234cf1740a444eb6ccda67af71be024e80a04a
+docker cp stage-4/test_stage3.py exposure-s4-history-2211b7f9:/tmp/test_stage3.py
+docker cp [local home]/AppData\Local\Temp\exposure-stage4-varied-history-evidence\verify-50-affected-histories.py exposure-s4-history-2211b7f9:/tmp/reproducer.py
+docker exec exposure-s4-history-2211b7f9 python -B /tmp/reproducer.py
+50 distinct cold reads. Package q remains installed across unequal earlier histories. Package p has five different amended coverage sets and changes on day 19.
+Concurrent cold read /summary?as_of=13&known=24: 0.258s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=24: 0.144s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=24: 0.267s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=24: 0.129s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=24: 0.186s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=24: 0.139s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=24: 0.127s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=24: 0.084s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=24: 0.213s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=24: 0.264s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=25: 0.195s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=25: 0.176s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=25: 0.161s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=25: 0.365s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=25: 0.067s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=25: 0.289s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=25: 0.123s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=25: 0.325s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=25: 0.268s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=25: 0.346s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=26: 0.194s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=26: 0.264s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=26: 0.337s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=26: 0.156s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=26: 0.241s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=26: 0.227s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=26: 0.269s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=26: 0.069s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=26: 0.281s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=26: 0.211s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=27: 0.343s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=27: 0.171s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=27: 0.325s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=27: 0.202s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=27: 0.275s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=27: 0.297s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=27: 0.335s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=27: 0.249s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=27: 0.268s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=27: 0.252s (limit 1.000s).
+Concurrent cold read /summary?as_of=13&known=28: 0.304s (limit 1.000s).
+Concurrent cold read /summary?as_of=14&known=28: 0.180s (limit 1.000s).
+Concurrent cold read /summary?as_of=15&known=28: 0.325s (limit 1.000s).
+Concurrent cold read /summary?as_of=16&known=28: 0.230s (limit 1.000s).
+Concurrent cold read /summary?as_of=17&known=28: 0.321s (limit 1.000s).
+Concurrent cold read /summary?as_of=18&known=28: 0.297s (limit 1.000s).
+Concurrent cold read /summary?as_of=19&known=28: 0.324s (limit 1.000s).
+Concurrent cold read /summary?as_of=20&known=28: 0.157s (limit 1.000s).
+Concurrent cold read /summary?as_of=21&known=28: 0.306s (limit 1.000s).
+Concurrent cold read /summary?as_of=22&known=28: 0.122s (limit 1.000s).
+docker rm -f exposure-s4-history-2211b7f9
+exposure-s4-history-2211b7f9
+Driver exit 0

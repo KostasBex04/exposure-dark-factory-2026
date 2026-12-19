@@ -1,0 +1,96 @@
+{
+  "revision": "e7c9151592f469a75d67cc86b57522d8162180d5",
+  "track": "exposure",
+  "stages": {
+    "1": "pass",
+    "2": "pass"
+  },
+  "highest_contiguous": 2,
+  "started_at": "2026-12-16T18:50:11.870092+00:00",
+  "finished_at": "2026-12-16T18:50:54.603423+00:00",
+  "schema_version": 2,
+  "run_id": "5ba25206c40444dfa22645223a11742f",
+  "mode": "isolated",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "11c7631b2a520462e4d9306bb07c5efc086a123795423507b053928199f1c0e0",
+  "suite_digests": {
+    "1": "335f992d8ba49050fc4d515756a2218fa5a9d3f748b9ad3762c0b0b077aea492",
+    "2": "4949c5031ee08f4d557ee622ab83cbeeba3e4fc2e71662a6095d8c0b176b6a46"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 8,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 8,
+          "total": 8
+        }
+      }
+    },
+    "2": {
+      "collected": 12,
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 12,
+          "total": 12
+        }
+      }
+    }
+  },
+  "implementation_stage": "2",
+  "overshoot": null,
+  "claimed_stage": "2",
+  "share": 1.0,
+  "upgrade_sources": {
+    "2": {
+      "folder": "../band-work/exposure-entry/stage-1",
+      "revision": ""
+    },
+    "3": {
+      "folder": "../band-work/exposure-entry/stage-2",
+      "revision": ""
+    }
+  },
+  "probe": {
+    "suite": "3",
+    "status": "fail",
+    "checks": {
+      "collected": 6,
+      "passed": 0,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_3/test_sample.py": {
+          "passed": 0,
+          "total": 6
+        }
+      }
+    }
+  }
+}

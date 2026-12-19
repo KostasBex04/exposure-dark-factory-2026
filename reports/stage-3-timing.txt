@@ -1,0 +1,6 @@
+﻿All app file hashes match the clean repaired checkout.
+Bounded dependency fixture: 300 deployments, 30 packages per deployment, 90 releases, 10 requirements per release, one shared advisory.
+Day 0: 0.105s for 9,000 simultaneous upgrades in 30 grouped slots.
+Day 1: 0.094s for 9,000 simultaneous upgrades in 30 grouped slots.
+Varied inventory dependency fixture: 300 deployments, 30 packages per deployment, 389 releases, 10 requirements per release, one shared advisory.
+Day 0: 0.287s for 9,000 simultaneous upgrades in 30 grouped slots.

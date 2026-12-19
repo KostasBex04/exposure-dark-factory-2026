@@ -1,0 +1,118 @@
+{
+  "revision": "d94b3f6566ac66b47422d0fa03002a5148dabaae",
+  "track": "exposure",
+  "stages": {
+    "1": "pass",
+    "2": "pass",
+    "3": "pass",
+    "4": "pass"
+  },
+  "highest_contiguous": 4,
+  "started_at": "2026-12-17T10:14:08.252175+00:00",
+  "finished_at": "2026-12-17T10:15:34.918870+00:00",
+  "schema_version": 2,
+  "run_id": "baf2d7444d03465ba634c129b7a74d9f",
+  "mode": "isolated",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "d897f12e4cc69f56a3054aa140740c95b472c8cc9f60d3b451620be86f951940",
+  "suite_digests": {
+    "1": "335f992d8ba49050fc4d515756a2218fa5a9d3f748b9ad3762c0b0b077aea492",
+    "2": "4949c5031ee08f4d557ee622ab83cbeeba3e4fc2e71662a6095d8c0b176b6a46",
+    "3": "1b36e7d7e7fdbb2732189ce87692459cc7dcffc4aea258dd38951eb61fb92f79",
+    "4": "de90964a56886e27b64a5d25319c991df1dbc10bda41a8f5640fafe49bb45f80"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 8,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 8,
+          "total": 8
+        }
+      }
+    },
+    "2": {
+      "collected": 12,
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 12,
+          "total": 12
+        }
+      }
+    },
+    "3": {
+      "collected": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_3/test_sample.py": {
+          "passed": 6,
+          "total": 6
+        }
+      }
+    },
+    "4": {
+      "collected": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_4/test_sample.py": {
+          "passed": 6,
+          "total": 6
+        }
+      }
+    }
+  },
+  "implementation_stage": "4",
+  "overshoot": null,
+  "claimed_stage": "4",
+  "share": 1.0,
+  "upgrade_sources": {
+    "2": {
+      "folder": "../band-work/exposure-entry/stage-1",
+      "revision": ""
+    },
+    "3": {
+      "folder": "../band-work/exposure-entry/stage-2",
+      "revision": ""
+    },
+    "4": {
+      "folder": "../band-work/exposure-entry/stage-3",
+      "revision": ""
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "workspace": "[local workspace]",
+  "sessions": 3,
+  "models": {
+    "gpt-6.2-sol": {
+      "input": 5237215,
+      "cache_write": 0,
+      "cache_read": 273735572,
+      "output": 433181,
+      "first": "2026-12-16T17:40:56.349Z",
+      "last": "2026-12-17T10:22:47.497Z",
+      "sessions": 3
+    }
+  }
+}
